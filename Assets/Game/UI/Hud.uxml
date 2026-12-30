@@ -1,0 +1,54 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:Style src="Theme.uss" />
+    <ui:VisualElement name="root" class="screen" picking-mode="Ignore">
+        <ui:VisualElement name="hud" class="screen hidden" picking-mode="Ignore">
+            <ui:VisualElement name="crosshair" class="crosshair" picking-mode="Ignore" />
+            <ui:VisualElement name="prompt" class="prompt hidden" picking-mode="Ignore">
+                <ui:VisualElement class="prompt__box" picking-mode="Ignore">
+                    <ui:Label name="promptKey" text="E" class="prompt__key" />
+                    <ui:Label name="promptText" class="prompt__text" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+            <ui:Label name="count" class="count" />
+            <ui:Label name="hints" class="hints" />
+            <ui:VisualElement name="speedBox" class="speed hidden">
+                <ui:Label name="speed" text="0" class="speed__value" />
+                <ui:Label text="km/sa" class="speed__unit" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+        <ui:VisualElement name="title" class="screen title" picking-mode="Ignore">
+            <ui:VisualElement class="title__panel">
+                <ui:Label text="Yola Çık" class="title__name" />
+                <ui:Label text="Dört arkadaş, bir araba." class="title__sub" />
+                <ui:Button name="host" text="Oyun kur" class="button button--primary" />
+                <ui:VisualElement name="steamMenu">
+                    <ui:Label text="Arkadaşlarının oyunları" class="label" />
+                    <ui:ScrollView name="rooms" class="list list--rooms" />
+                    <ui:Label name="noRooms" text="Şu an açık oyun yok. Bir arkadaşın oyun kurunca burada görünür." class="empty" />
+                </ui:VisualElement>
+                <ui:VisualElement name="lanMenu">
+                    <ui:Label text="Arkadaşının IP adresi" class="label" />
+                    <ui:VisualElement class="row">
+                        <ui:TextField name="address" class="address" />
+                        <ui:Button name="join" text="Katıl" class="button" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
+                <ui:Label name="message" class="message" />
+                <ui:VisualElement class="row">
+                    <ui:Button name="mode" class="button button--quiet" />
+                    <ui:Button name="quit" text="Çıkış" class="button button--quiet button--right" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+        </ui:VisualElement>
+        <ui:VisualElement name="pause" class="screen pause hidden">
+            <ui:VisualElement class="pause__panel">
+                <ui:Label text="Mola" class="pause__name" />
+                <ui:Label name="lan" class="pause__lan" />
+                <ui:ScrollView name="friends" class="list list--friends" />
+                <ui:Button name="resume" text="Devam et" class="button button--primary" />
+                <ui:VisualElement class="pause__gap" />
+                <ui:Button name="leave" text="Oyundan ayrıl" class="button" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>
