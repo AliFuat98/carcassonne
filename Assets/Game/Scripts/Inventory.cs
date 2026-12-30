@@ -1,0 +1,317 @@
+using Unity.Netcode;
+using UnityEngine;
+
+namespace Yol
+{
+    /// What a player carries: two pockets, four more slots while wearing a bag, and one big thing in both hands.
+    /// The owner asks, the server checks and moves the items.
+    public class Inventory : NetworkBehaviour
+    {
+        public const int Pockets = 2, BagSlots = 4, MaxSlots = Pockets + BagSlots;
+        public const float FillTime = 3.5f, PourTime = 4;
+        const float ServerReach = 3.6f;
+
+        readonly NetworkVariable<byte> selected = new(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+
+        Player player;
+        static readonly Collider[] near = new Collider[32];
+
+        public Item Bag => Item.At(ItemWhere.Worn, NetworkObjectId);
+        public Item Hands => Item.At(ItemWhere.Hands, NetworkObjectId);
+        /// The jerrycan, while carrying it.
+        public Item Can => Hands is { } h && h && h.Kind == ItemKind.Jerrycan ? h : null;
+        public int SlotCount => Bag ? MaxSlots : Pockets;
+        public int Selected => Mathf.Min(selected.Value, SlotCount - 1);
+        public Item Held => IsSpawned ? Hands ? Hands : Slot(Selected) : null;
+
+        /// What the left mouse button does right now, or null.
+        public string UseText { get; private set; }
+
+        void Awake() => player = GetComponent<Player>();
+
+        public Item Slot(int i)
+        {
+            if (i < Pockets) return Item.At(ItemWhere.Slot, NetworkObjectId, i);
+            var bag = Bag;
+            return bag ? Item.At(ItemWhere.InBag, bag.NetworkObjectId, i - Pockets) : null;
+        }
+
+        public int FreeSlot()
+        {
+            if (!Slot(Selected)) return Selected;
+            for (int i = 0; i < SlotCount; i++)
+                if (!Slot(i)) return i;
+            return -1;
+        }
+
+        public Item Find(ItemKind kind)
+        {
+            for (int i = 0; i < SlotCount; i++)
+            {
+                var it = Slot(i);
+                if (it && it.Kind == kind) return it;
+            }
+            return null;
+        }
+
+        // --- owner ---------------------------------------------------------------------------------------
+
+        public void OwnerUpdate(InputFrame f, Player friend)
+        {
+            UseText = null;
+            if (player.Down) return;
+            int slot = f.Slot > 0 ? f.Slot - 1 : f.Scroll != 0 ? (Selected + f.Scroll + SlotCount) % SlotCount : Selected;
+            if (slot < SlotCount && slot != selected.Value) selected.Value = (byte)slot;
+            if (f.Drop && Held) DropRpc();
+            if (f.DropBag && Bag) DropBagRpc();
+            var it = Held;
+            if (!it) return;
+            var info = it.Info;
+            bool feed = friend && info.Edible && friend.Needs.Wants(info), give = friend && !info.Edible && (it == Hands ? !friend.Inventory.Hands && friend.CanCarry(it.Kind) : friend.Inventory.FreeSlot() >= 0);
+            if (info.Edible && it.Amount <= 0) UseText = null;
+            else if (feed) UseText = info.Water > info.Food ? "arkadaşına içir" : "arkadaşına yedir";
+            else if (give) UseText = "arkadaşına ver";
+            else if (info.Edible && player.Needs.Wants(info)) UseText = info.Use;
+            if (f.Use && UseText != null) UseRpc(feed || give ? friend : player);
+        }
+
+        // --- server --------------------------------------------------------------------------------------------
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        public void TakeRpc(NetworkBehaviourReference reference)
+        {
+            if (player.Down || player.Car || !reference.TryGet(out Item it)) return;
+            if (!Close(it.transform.position))
+            {
+                Debug.Log($"{name} is too far from {it.Kind}: {Vector3.Distance(transform.position, it.transform.position):0.0} m");
+                return;
+            }
+            if (Hands) return;
+            switch (it.Place.Where)
+            {
+                case ItemWhere.Ground: break;
+                case ItemWhere.OnCar when it.Car && it.Car.TrunkOpen: break;
+                case ItemWhere.UnderCar when it.Car && it.Car.Damage.Mounted(it.Place.Index): break;
+                default: return;
+            }
+            ServerGive(it);
+        }
+
+        bool ServerGive(Item it)
+        {
+            switch (it.Kind)
+            {
+                case ItemKind.Bag:
+                    if (Bag) return false;
+                    it.ServerPut(ItemWhere.Worn, NetworkObjectId);
+                    return true;
+                case ItemKind.Jerrycan or ItemKind.Wheel:
+                    if (Hands || !player.CanCarry(it.Kind)) return false;
+                    it.ServerPut(ItemWhere.Hands, NetworkObjectId);
+                    return true;
+            }
+            int i = FreeSlot();
+            if (i < 0) return false;
+            if (i < Pockets) it.ServerPut(ItemWhere.Slot, NetworkObjectId, i);
+            else it.ServerPut(ItemWhere.InBag, Bag.NetworkObjectId, i - Pockets);
+            return true;
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        void DropRpc()
+        {
+            if (Held && !player.Down) ServerThrow(Held);
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        void DropBagRpc()
+        {
+            if (Bag && !player.Down) ServerThrow(Bag);
+        }
+
+        void ServerThrow(Item it)
+        {
+            if (player.Car)
+            {
+                // Out of the window, with the speed of the car.
+                Transform c = player.Car.transform;
+                float side = player.SeatIndex % 2 == 0 ? -1 : 1;
+                Vector3 from = player.Car.SeatAnchors[player.SeatIndex].position + c.right * (side * .85f) + c.up * .5f;
+                it.ServerDrop(from, c.rotation, player.Car.Velocity + c.right * (side * 1.4f) + Vector3.up);
+                return;
+            }
+            Quaternion aim = player.Aim;
+            Vector3 eye = transform.position + Vector3.up * 1.3f, dir = aim * Vector3.forward;
+            float room = Physics.Raycast(eye, dir, out var hit, .8f, 1, QueryTriggerInteraction.Ignore) ? hit.distance - .25f : .55f;
+            it.ServerDrop(eye + dir * Mathf.Max(0, room), Quaternion.Euler(0, aim.eulerAngles.y, 0), dir * 2.4f + Vector3.up * .8f);
+        }
+
+        /// A crash: what was in the hands flies on through the windscreen.
+        public void ServerFling(Vector3 speed)
+        {
+            Transform c = player.Car.transform;
+            Vector3 from = player.Car.SeatAnchors[player.SeatIndex].position + c.up * .75f + c.forward * .5f;
+            Held.ServerDrop(from, c.rotation, speed * .7f + Vector3.up * 2.2f);
+        }
+
+        /// Everything falls beside the player. A bag keeps its contents.
+        public void ServerDropAll()
+        {
+            int n = 0;
+            foreach (var it in Item.All.ToArray())
+            {
+                if (it.Place.Holder != NetworkObjectId || it.Place.Where is not (ItemWhere.Slot or ItemWhere.Hands or ItemWhere.Worn)) continue;
+                if (player.Car) { ServerThrow(it); continue; }
+                Vector3 side = Quaternion.Euler(0, 70 * n++, 0) * Vector3.forward;
+                it.ServerDrop(transform.position + Vector3.up * .5f + side * .45f, Quaternion.LookRotation(side), side * .6f);
+            }
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            // A friend who leaves must not take the only first aid kit along.
+            if (IsServer && !NetworkManager.ShutdownInProgress) ServerDropAll();
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        void UseRpc(NetworkBehaviourReference reference)
+        {
+            var it = Held;
+            if (player.Down || !it || !reference.TryGet(out Player target) || target.Down) return;
+            if (target != player && !Close(target.transform.position + Vector3.up)) return;
+            var info = it.Info;
+            if (info.Edible)
+            {
+                if (it.Amount <= 0 || !target.Needs.Wants(info)) return;
+                target.Needs.ServerConsume(info);
+                it.ServerSetAmount(it.Amount - 1);
+                ConsumeRpc(target == player);
+                if (it.Amount <= 0 && it.Kind != ItemKind.Canteen) ServerRemove(it);
+            }
+            else if (target != player) target.Inventory.ServerGive(it);
+        }
+
+        static void ServerRemove(Item it) => it.NetworkObject.Despawn();
+
+        [Rpc(SendTo.Everyone)]
+        void ConsumeRpc(bool self)
+        {
+            if (self) player.Body.Consume();
+        }
+
+        /// The timed jobs around the world. The owner has already held the key long enough.
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        public void WorkRpc(InteractKind kind, int index)
+        {
+            if (player.Down || player.Car || !NearA(kind, index, out var spot)) return;
+            var can = Can;
+            switch (kind)
+            {
+                case InteractKind.Pump:
+                    if (can) can.ServerSetAmount(can.Info.Full);
+                    break;
+                case InteractKind.FuelCap:
+                    if (!can || spot.Car.Velocity.magnitude > 1) break;
+                    can.ServerSetAmount(can.Amount - spot.Car.ServerRefuel(can.Amount));
+                    break;
+                case InteractKind.Trunk:
+                    if (!spot.Car.TrunkOpen || !Held) break;
+                    int free = spot.Car.FreeTrunkSlot(Held.Kind);
+                    if (free >= 0) Held.ServerPut(ItemWhere.OnCar, spot.Car.NetworkObjectId, free);
+                    break;
+                case InteractKind.Wheel:
+                    ServerWheelJob(spot.Car, index);
+                    break;
+                case InteractKind.Hood:
+                    var tools = Find(ItemKind.Tools);
+                    if (!tools || !spot.Car.Damage.NeedsTools) break;
+                    spot.Car.Damage.ServerRepair();
+                    tools.ServerSetAmount(tools.Amount - 1);
+                    if (tools.Amount <= 0) ServerRemove(tools);
+                    break;
+                case InteractKind.Tap:
+                    var bottle = Held;
+                    if (player.Needs.Smelly) player.Needs.ServerWash();
+                    else if (bottle && bottle.Kind == ItemKind.Canteen && bottle.Amount < bottle.Info.Full) bottle.ServerSetAmount(bottle.Info.Full);
+                    else player.Needs.ServerDrink();
+                    break;
+                case InteractKind.Toilet:
+                    player.Needs.ServerRelieve(true);
+                    break;
+                case InteractKind.Bush:
+                    var paper = Find(ItemKind.Paper);
+                    player.Needs.ServerRelieve(paper);
+                    if (!paper) break;
+                    paper.ServerSetAmount(paper.Amount - 1);
+                    if (paper.Amount <= 0) ServerRemove(paper);
+                    break;
+            }
+        }
+
+        /// The next step of changing a wheel: jack under the car, old wheel off, new wheel on.
+        void ServerWheelJob(Car car, int i)
+        {
+            if (car.Velocity.magnitude > .5f) return;
+            if (!car.Jack)
+            {
+                var jack = Find(ItemKind.Jack);
+                if (jack && !Hands) jack.ServerPut(ItemWhere.UnderCar, car.NetworkObjectId, i);
+            }
+            else if (car.Jack.Place.Index != i) return;
+            else if (car.Damage.Mounted(i))
+            {
+                if (Hands) return;
+                var off = Item.ServerSpawn(Station.Instance.ItemPrefab, ItemKind.Wheel, car.WheelMeshes[i].position, car.transform.rotation);
+                off.ServerSetAmount(car.Damage.ServerTakeWheel(i) * off.Info.Full);
+                off.ServerPut(ItemWhere.Hands, NetworkObjectId);
+            }
+            else if (Hands && Hands.Kind == ItemKind.Wheel)
+            {
+                car.Damage.ServerFitWheel(i, Hands.Amount / Hands.Info.Full);
+                ServerRemove(Hands);
+            }
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        public void ReviveRpc(NetworkBehaviourReference reference)
+        {
+            var kit = Find(ItemKind.FirstAid);
+            if (player.Down || !kit || !reference.TryGet(out Player friend) || !friend.Down || !Close(friend.transform.position + Vector3.up * .5f)) return;
+            friend.Needs.ServerRevive();
+            ServerRemove(kit);
+        }
+
+        bool Close(Vector3 p) => Vector3.Distance(transform.position + Vector3.up, p) < ServerReach;
+
+        bool NearA(InteractKind kind, int index, out Interactable spot)
+        {
+            int n = Physics.OverlapSphereNonAlloc(transform.position + Vector3.up, 2.8f, near, LayerMask.GetMask("Interact"), QueryTriggerInteraction.Collide);
+            for (int i = 0; i < n; i++)
+                if (near[i].TryGetComponent(out spot) && spot.Kind == kind && spot.Index == index) return true;
+            spot = null;
+            return false;
+        }
+
+        // --- where carried things are drawn ------------------------------------------------------------------------
+
+        /// False when the item is out of sight.
+        public bool PoseOf(Item it, out Vector3 position, out Quaternion rotation)
+        {
+            position = default;
+            rotation = Quaternion.identity;
+            bool driving = player.SeatIndex == 0;
+            if (it.Place.Where == ItemWhere.Worn)
+            {
+                if (driving) return false;
+                player.Body.BagPose(player.Car, out position, out rotation);
+                return true;
+            }
+            if (it != Held) return false;
+            if (it.Place.Where == ItemWhere.Hands) player.Body.CarryPose(it.Info, out position, out rotation);
+            // The driver needs both hands, so the item only appears while eating or drinking.
+            else if (driving && !player.Body.Consuming || player.Down) return false;
+            else player.Body.GripPose(it.Info, out position, out rotation);
+            return true;
+        }
+    }
+}

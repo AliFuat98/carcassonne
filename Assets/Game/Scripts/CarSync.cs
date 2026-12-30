@@ -17,6 +17,8 @@ namespace Yol
             public double Time;
             public Vector3 Position, Velocity, Spin;
             public Quaternion Rotation;
+            public Vector3 Controls;
+            public float Rpm, RearSpeed;
         }
 
         const int StepsPerPacket = 2;      // 25 packets per second at the default 50 Hz physics
@@ -24,16 +26,25 @@ namespace Yol
 
         public Vector3 Velocity { get; private set; }
         public Vector3 Spin { get; private set; }
+        /// The driver's pedals, engine and rear wheels; see the same names in Car.
+        public Vector3 Controls { get; private set; }
+        public float Rpm { get; private set; }
+        public float RearSpeed { get; private set; }
 
         readonly List<State> buffer = new();
         Rigidbody body;
+        Car car;
         int step;
         double clockOffset;
         Vector3 errorPosition;
         Quaternion errorRotation = Quaternion.identity;
         bool restart = true;
 
-        void Awake() => body = GetComponent<Rigidbody>();
+        void Awake()
+        {
+            body = GetComponent<Rigidbody>();
+            car = GetComponent<Car>();
+        }
 
         protected override void OnOwnershipChanged(ulong previous, ulong current)
         {
@@ -48,7 +59,8 @@ namespace Yol
             StateRpc(new State
             {
                 Time = Time.fixedTimeAsDouble, Position = body.position, Rotation = body.rotation,
-                Velocity = body.linearVelocity, Spin = body.angularVelocity
+                Velocity = body.linearVelocity, Spin = body.angularVelocity,
+                Controls = car.Controls, Rpm = car.Rpm, RearSpeed = car.RearSpeed
             });
         }
 
@@ -91,6 +103,9 @@ namespace Yol
                 r = Quaternion.Slerp(a.Rotation, b.Rotation, u);
                 Velocity = Vector3.Lerp(a.Velocity, b.Velocity, u);
                 Spin = Vector3.Lerp(a.Spin, b.Spin, u);
+                Controls = Vector3.Lerp(a.Controls, b.Controls, u);
+                Rpm = Mathf.Lerp(a.Rpm, b.Rpm, u);
+                RearSpeed = Mathf.Lerp(a.RearSpeed, b.RearSpeed, u);
             }
 
             if (restart)
@@ -111,6 +126,9 @@ namespace Yol
         {
             Velocity = s.Velocity;
             Spin = s.Spin;
+            Controls = s.Controls;
+            Rpm = s.Rpm;
+            RearSpeed = s.RearSpeed;
             return (s.Position + s.Velocity * dt, Quaternion.Euler(s.Spin * (Mathf.Rad2Deg * dt)) * s.Rotation);
         }
     }

@@ -1,6 +1,11 @@
 #!/bin/bash
 # Playtest on this machine (needs a test build: Tools/unity.sh BuildTest).
-# Usage: Tools/playtest.sh <output folder> [coop|solo|spawn|steam|steamroom]
+# Usage: Tools/playtest.sh <output folder> [coop|solo|drive|road|car|goods|rescue|spawn|steam|steamroom]
+#   drive: gears, grip, slides, sound and dust; HANDLING lines are measurements to tune by.
+#   road: bumps, puddles, camera movement, and a crash with a passenger.
+#   car: the view from the seats, steady prompts, trunk, flat tyre, wheel change, engine repair.
+#   goods: one player uses every item, the station and the jerrycan. rescue: two players help each other.
+#   goods and rescue use their own ports, so they can run next to the others.
 #   steam: the coop test over Steam's sockets. steamroom: opens a real Steam room. Both need Steam running.
 cd "$(dirname "$0")/.."
 MODE=${2:-coop}
@@ -13,6 +18,25 @@ run() { # role log width height
 }
 if [ $MODE = solo ]; then
   run solo solo 1920 1080; LOGS="$OUT/solo.log"
+elif [ $MODE = drive ]; then
+  # five parts side by side, about a minute
+  LOGS=; P=7803
+  for r in drive1 drive2 drive3 drivedirt drivegrass; do
+    ARGS="-nosteam -port $P"; P=$((P + 1)); run $r $r 960 540; LOGS="$LOGS $OUT/$r.log"
+  done
+elif [ $MODE = road ]; then
+  ARGS="-nosteam -port 7810"; run road road 1280 720
+  ARGS="-nosteam -port 7811"; run crash crash 960 540; run crashjoin crashjoin 960 540
+  LOGS="$OUT/road.log $OUT/crash.log $OUT/crashjoin.log"
+elif [ $MODE = car ]; then
+  ARGS="-nosteam -port 7820"; run views views 1280 720
+  ARGS="-nosteam -port 7821"; run repair repair 1280 720; run repairjoin repairjoin 960 540
+  LOGS="$OUT/views.log $OUT/repair.log $OUT/repairjoin.log"
+elif [ $MODE = goods ]; then
+  ARGS="-nosteam -port 7801"; run goods goods 1920 1080; LOGS="$OUT/goods.log"
+elif [ $MODE = rescue ]; then
+  ARGS="-nosteam -port ${PORT:-7802}"; run rescue rescue 1280 720; run rescuejoin rescuejoin 1280 720
+  LOGS="$OUT/rescue.log $OUT/rescuejoin.log"
 elif [ $MODE = steamroom ]; then
   run steamroom steamroom 1920 1080; LOGS="$OUT/steamroom.log"
 elif [ $MODE = spawn ]; then
@@ -28,6 +52,6 @@ else
   LOGS="$OUT/host.log $OUT/join1.log $OUT/join2.log $OUT/join3.log $OUT/reject.log"
 fi
 wait
-grep -hE "^\[TEST" $LOGS | grep -E "FAIL|DONE|FRAMES|smooth|message|parked|stopped|km/h"
+grep -hE "^\[TEST" $LOGS | grep -E "FAIL|DONE|FRAMES|smooth|message|parked|stopped|km/h|HANDLING"
 echo "passed: $(grep -hE '^\[TEST.*PASS' $LOGS | wc -l)"
 grep -hE "Exception|^\[Netcode\]|NullRef" $LOGS | sort | uniq -c | sort -rn | head -12

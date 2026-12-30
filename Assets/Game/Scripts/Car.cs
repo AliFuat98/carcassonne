@@ -20,41 +20,149 @@ namespace Yol
         public WheelCollider[] Wheels;
         public Collider[] BodyColliders;
         public Transform SteeringWheel, Needle, PedalGas, PedalBrake;
+        public Transform FuelCap, Tailgate, TailgateHandle;
+        /// Brake drums, seen while a wheel is off.
+        public GameObject[] Hubs;
+        /// Places in the luggage space, see TrunkSlot.
+        public Transform[] TrunkSlots;
         public Vector3 SteeringAxis = Vector3.back;
 
         [Header("Feel")]
-        public float WheelTorque = 480;
+        public Engine Engine = new();
         public float BrakeTorque = 1000;
-        public float TopSpeed = 30;
-        public float ReverseSpeed = 9;
+        [Tooltip("Full pedal travels per second")]
+        public float GasRate = 2.2f, BrakeRate = 3.5f;
         public float SteerAngleSlow = 34, SteerAngleFast = 8;
         public float AntiRoll = 9000;
-        public float DoorAngle = 62;
+        public float DoorAngle = 62, TailgateAngle = 100;
+        [Tooltip("How far the jack lifts its corner")]
+        public float JackLift = .13f;
+
+        [Header("Grip (x packed dirt, y grass)")]
+        public Vector2 GripFront = new(1.20f, .80f);
+        public Vector2 GripRear = new(1.27f, .84f);
+        public Vector2 GripForward = new(1.35f, .85f);
+        [Tooltip("Rolling resistance per wheel, Nm")]
+        public Vector2 Rolling = new(14, 120);
+        [Tooltip("How much sideways grip full power takes from the rear wheels")]
+        public float PowerSlide = .55f;
+
+        [Header("Help in a slide")]
+        [Tooltip("Share of the slide angle the front wheels follow by themselves")]
+        public float CounterSteer = .5f;
+        [Tooltip("Nm per rad/s against a growing slide")]
+        public float SpinDamping = 5000;
+        [Tooltip("m/s where the help starts to fade and where it is weakest")]
+        public Vector2 HelpFades = new(18, 27);
+
+        [Header("Fuel (litres)")]
+        public float Tank = 40;
+        public float StartFuel = 22;
+        public float LitresPerKm = 9, LitresPerMinuteOfGas = .6f;
 
         readonly NetworkVariable<byte> doorBits = new();
-        /// x steer -1..1, y throttle 0..1, z brake 0..1. Drives the steering wheel and feet on every client.
-        readonly NetworkVariable<Vector3> controls = new(default, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+        readonly NetworkVariable<float> fuel = new();
+        float exactFuel;
+        public float Fuel => fuel.Value;
 
         Rigidbody body;
         Vector2 input;
-        bool handbrake;
-        float steer, spin;
+        bool handbrake, reverse;
+        float steer, shownSteer, ownRearSpeed;
+        const int TailgateBit = 1 << Seats;
+        const float WheelRadius = .34f, FlatRadius = .27f, Hang = .035f; // a lifted wheel hangs this much lower
+        readonly float[] spin = new float[Seats];
+        readonly bool[] onGround = new bool[Seats];
+        readonly Vector3[] contact = new Vector3[Seats];
         float[] doorPose = new float[Seats];
+        float tailgatePose;
+        Quaternion tailgateRest;
+        int jacked = -1, jackedFrame = -1;
         Quaternion[] doorRest = new Quaternion[Seats], wheelRest = new Quaternion[Seats];
         Vector3[] wheelRestPos = new Vector3[Seats];
         Quaternion steeringRest, needleRest;
         CarSync sync;
         static int groundMask;
 
+        public CarDamage Damage { get; private set; }
+        /// Everything on this car the crosshair can hit.
+        public Interactable[] Spots { get; private set; }
+
         public Vector3 Velocity => body.isKinematic ? sync.Velocity : body.linearVelocity;
         public float ForwardSpeed => Vector3.Dot(Velocity, transform.forward);
-        public Vector3 Controls => IsSpawned && !IsOwner ? controls.Value : new Vector3(steer, Throttle, Brake);
+        bool Simulating => !IsSpawned || IsOwner;
+        /// x steer -1..1 (a little more while countersteering), y throttle 0..1, z brake 0..1.
+        /// Drives the steering wheel and feet on every client.
+        public Vector3 Controls => Simulating ? new Vector3(shownSteer, Throttle, Brake) : sync.Controls;
+        public float Rpm => Simulating ? Engine.Rpm : sync.Rpm;
+        /// Speed of the rear tyres' tread: above ForwardSpeed in a wheelspin, 0 with the handbrake on.
+        public float RearSpeed => Simulating ? ownRearSpeed : sync.RearSpeed;
+        /// Sideways speed of the rear axle.
+        public float RearSlide => Vector3.Dot(Velocity, transform.right) + Vector3.Dot(Spin, transform.up) * wheelRestPos[2].z;
+        Vector3 Spin => body.isKinematic ? sync.Spin : body.angularVelocity;
         public float SteeringWheelAngle { get; private set; }
 
         float Throttle { get; set; }
         float Brake { get; set; }
 
+        /// Where a wheel touches the ground, as this client sees it.
+        public bool Touches(int wheel, out Vector3 point)
+        {
+            point = contact[wheel];
+            return onGround[wheel];
+        }
+
         public bool IsDoorOpen(int i) => (doorBits.Value & (1 << i)) != 0;
+        public bool TrunkOpen => (doorBits.Value & TailgateBit) != 0;
+
+        /// The jack under this car, if any. Its Index is the wheel it lifts.
+        public Item Jack
+        {
+            get
+            {
+                foreach (var it in Item.All)
+                    if (it.Place.Where == ItemWhere.UnderCar && it.Place.Holder == NetworkObjectId) return it;
+                return null;
+            }
+        }
+
+        public int JackedWheel
+        {
+            get
+            {
+                if (jackedFrame == Time.frameCount) return jacked;
+                jackedFrame = Time.frameCount;
+                var jack = IsSpawned ? Jack : null;
+                return jacked = jack ? jack.Place.Index : -1;
+            }
+        }
+
+        /// Where a wheel sits on a level parked car, in the car's space.
+        public Vector3 WheelRest(int i) => wheelRestPos[i];
+        /// On the sill beside a wheel, where the jack goes.
+        public Vector3 JackPoint(int wheel) => transform.TransformPoint(new Vector3(Mathf.Sign(wheelRestPos[wheel].x) * .70f, .385f, wheelRestPos[wheel].z + (wheel < 2 ? -.56f : .56f)));
+        /// Same for a body panel, doors shut.
+        public Vector3 PanelRest(Transform panel) => panel.IsChildOf(Tailgate) ? Tailgate.localPosition : Vector3.zero;
+
+        // --- luggage space: 0-1 wheels lying on each other, 2-3 jerrycans, the rest for small things ---
+
+        public static bool Fits(ItemKind kind, int slot) => kind switch
+        {
+            ItemKind.Wheel => slot < 2,
+            ItemKind.Jerrycan => slot is 2 or 3,
+            ItemKind.Bag => false,
+            _ => slot > 3
+        };
+
+        /// -1 when there is no room for it.
+        public int FreeTrunkSlot(ItemKind kind)
+        {
+            for (int i = 0; i < TrunkSlots.Length; i++)
+                if (Fits(kind, i) && !Item.At(ItemWhere.OnCar, NetworkObjectId, i)) return i;
+            return -1;
+        }
+
+        public Transform TrunkSlot(int i) => TrunkSlots[i == 1 && !Item.At(ItemWhere.OnCar, NetworkObjectId, 0) ? 0 : i];
 
         public Player Occupant(int seat)
         {
@@ -68,6 +176,9 @@ namespace Yol
             groundMask = LayerMask.GetMask("Default");
             body = GetComponent<Rigidbody>();
             sync = GetComponent<CarSync>();
+            Damage = GetComponent<CarDamage>();
+            Spots = GetComponentsInChildren<Interactable>(true);
+            tailgateRest = Tailgate.localRotation;
             // Fixed values: swinging door triggers must not shift the balance.
             body.automaticCenterOfMass = false;
             body.centerOfMass = new Vector3(0, .42f, .02f);
@@ -86,7 +197,15 @@ namespace Yol
             needleRest = Needle.localRotation;
         }
 
-        public override void OnNetworkSpawn() => ApplyAuthority();
+        public override void OnNetworkSpawn()
+        {
+            if (IsServer)
+            {
+                fuel.Value = exactFuel = StartFuel;
+                doorBits.Value = 0;
+            }
+            ApplyAuthority();
+        }
 
         protected override void OnOwnershipChanged(ulong previous, ulong current) => ApplyAuthority();
 
@@ -98,6 +217,8 @@ namespace Yol
             body.interpolation = simulate ? RigidbodyInterpolation.Interpolate : RigidbodyInterpolation.None;
             input = Vector2.zero;
             if (!simulate) return;
+            reverse = false;
+            Engine.Match(RoadRpm(sync.Velocity.magnitude), sync.Rpm);
             // Keep rolling when the driver changes at speed.
             body.linearVelocity = sync.Velocity;
             body.angularVelocity = sync.Spin;
@@ -106,11 +227,32 @@ namespace Yol
         // --- server --------------------------------------------------------------------
 
         public void ServerToggleDoor(int i) => doorBits.Value ^= (byte)(1 << i);
+        public void ServerToggleTrunk() => doorBits.Value ^= TailgateBit;
 
         public void ServerSetDriver(ulong clientId)
         {
             if (OwnerClientId != clientId) NetworkObject.ChangeOwnership(clientId);
         }
+
+        /// Takes what fits in the tank and returns how much that was.
+        public float ServerRefuel(float litres)
+        {
+            litres = Mathf.Min(litres, Tank - exactFuel);
+            fuel.Value = exactFuel += litres;
+            return litres;
+        }
+
+        void Update()
+        {
+            if (!IsSpawned || !IsServer || exactFuel <= 0 || !Occupant(0)) return;
+            exactFuel = Mathf.Max(0, exactFuel - Time.deltaTime * (Mathf.Abs(ForwardSpeed) / 1000 * LitresPerKm + Controls.y / 60 * LitresPerMinuteOfGas));
+            if (exactFuel <= 0 || fuel.Value - exactFuel > .05f) fuel.Value = exactFuel;
+        }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        /// Playtest hook, server only.
+        public void DevFuel(float litres) => fuel.Value = exactFuel = litres;
+#endif
 
         // --- driving (owner) -------------------------------------------------------------
 
@@ -122,7 +264,7 @@ namespace Yol
 
         public void Recover()
         {
-            if (body.linearVelocity.magnitude > 3) return;
+            if (body.linearVelocity.magnitude > 3 || JackedWheel >= 0) return;
             body.position += Vector3.up * 1.1f;
             body.rotation = Quaternion.Euler(0, transform.eulerAngles.y, 0);
             body.linearVelocity = body.angularVelocity = Vector3.zero;
@@ -134,36 +276,97 @@ namespace Yol
             bool driven = Occupant(0);
             if (!driven) { input = Vector2.zero; handbrake = true; }
 
+            float dt = Time.fixedDeltaTime;
             float speed = ForwardSpeed;
             float gas = input.y;
-            bool reversing = gas < 0 && speed < 1.0f;
-            bool braking = gas < 0 && !reversing || gas > 0 && speed < -1.0f;
-            Throttle = braking ? 0 : Mathf.Abs(gas);
-            Brake = braking || handbrake ? 1 : 0;
+            if (gas < 0 && speed < 1) reverse = true;
+            else if (gas > 0 && speed > -1 || gas == 0 && speed > 1) reverse = false;
+            bool braking = gas < 0 && !reverse || gas > 0 && reverse;
+            bool running = driven && Fuel > 0, lifted = JackedWheel >= 0;
+            Throttle = Pedal(Throttle, braking || !running ? 0 : Mathf.Abs(gas), GasRate, dt);
+            Brake = Pedal(Brake, braking ? Mathf.Abs(gas) : 0, BrakeRate, dt);
 
-            float limit = reversing ? ReverseSpeed : TopSpeed;
-            float fade = Mathf.Clamp01(1 - Mathf.Pow(Mathf.Abs(speed) / limit, 2));
-            float torque = braking ? 0 : Mathf.Clamp(gas, -1, 1) * WheelTorque * fade;
+            float wheelRpm = (Mathf.Abs(Wheels[2].rpm) + Mathf.Abs(Wheels[3].rpm)) / 2;
+            float torque = lifted ? 0 : Engine.Step(Throttle, reverse, running, RoadRpm(Mathf.Abs(speed)), wheelRpm, dt) / 2 * Damage.Power;
+            float engineDrag = Engine.Drag(Throttle) / 2;
 
-            float maxSteer = Mathf.Lerp(SteerAngleSlow, SteerAngleFast, Mathf.InverseLerp(2, 26, Mathf.Abs(speed)));
-            float rate = Mathf.Abs(input.x) > .05f ? 2.2f : 3.6f;
-            steer = Mathf.MoveTowards(steer, input.x, rate * Time.fixedDeltaTime);
+            float help = 1 - .75f * Mathf.InverseLerp(HelpFades.x, HelpFades.y, Mathf.Abs(speed));
+            float slide = SlideAngle();
+            ResistSpin(slide, help);
+            Steer(speed, slide, help, dt);
 
             for (int i = 0; i < 4; i++)
             {
                 bool front = i < 2;
                 var w = Wheels[i];
-                w.steerAngle = front ? steer * maxSteer : 0;
-                w.motorTorque = torque;
-                float drag = gas == 0 ? 45 : 0;
-                w.brakeTorque = braking ? BrakeTorque * (front ? 1 : .7f) : drag;
-                if (handbrake && !front) w.brakeTorque = BrakeTorque * 2;
-                var side = w.sidewaysFriction;
-                side.stiffness = front ? 1.75f : handbrake && driven ? 1.0f : 1.85f;
-                w.sidewaysFriction = side;
+                bool grounded = w.GetGroundHit(out var hit);
+                float loose = grounded && RoadPath.Instance ? RoadPath.Instance.Looseness(hit.point) : 0;
+                float forward = Mathf.Lerp(GripForward.x, GripForward.y, loose) * Damage.Grip(i);
+                w.radius = Mathf.MoveTowards(w.radius, i == JackedWheel ? WheelRadius + JackLift : Damage.Flat(i) ? FlatRadius : WheelRadius, dt * .12f);
+
+                // Any brakeTorque at all locks a WheelCollider, so it only holds the car still. Slowing down is
+                // torque against the motion, and the brakes stop short of what the tyre can take.
+                float grip = grounded ? hit.force * forward * w.radius : 0;
+                float slow = Mathf.Min(Brake * BrakeTorque * (front ? 1 : .7f), grip * .85f)
+                    + Mathf.Lerp(Rolling.x, Rolling.y, loose) + (Damage.Flat(i) ? Damage.FlatDrag : 0) + (front ? 0 : engineDrag);
+                bool locked = handbrake && (!front || !driven) || lifted;
+                w.motorTorque = locked ? 0 : (front ? 0 : torque) - slow * Mathf.Clamp(speed * 2, -1, 1);
+                w.brakeTorque = locked || Throttle == 0 && Mathf.Abs(speed) < .3f ? BrakeTorque * 2 : 0;
+
+                float side = Mathf.Lerp(front ? GripFront.x : GripRear.x, front ? GripFront.y : GripRear.y, loose) * Damage.Grip(i);
+                if (!front && driven)
+                {
+                    float used = grounded ? Mathf.Clamp01(Mathf.Abs(torque) / Mathf.Max(1, grip)) : 0;
+                    side *= handbrake ? .55f : 1 - PowerSlide * used;
+                }
+                SetGrip(w, forward, side);
             }
+            ownRearSpeed = (Wheels[2].rpm * Wheels[2].radius + Wheels[3].rpm * Wheels[3].radius) / 2 * Mathf.PI / 30;
             StabiliseAxle(0, 1);
             StabiliseAxle(2, 3);
+        }
+
+        float RoadRpm(float speed) => speed / WheelRadius * 30 / Mathf.PI;
+
+        /// A key is all or nothing, a foot is not. Letting go is quicker than pressing.
+        static float Pedal(float now, float wanted, float rate, float dt) => Mathf.MoveTowards(now, wanted, (wanted > now ? rate : 6) * dt);
+
+        /// Degrees between where the car points and where it goes, positive when it slides to its right.
+        float SlideAngle()
+        {
+            Vector3 v = transform.InverseTransformDirection(body.linearVelocity);
+            return v.z > 3 ? Mathf.Atan2(v.x, v.z) * Mathf.Rad2Deg : 0;
+        }
+
+        void ResistSpin(float slide, float help)
+        {
+            float yaw = Vector3.Dot(body.angularVelocity, transform.up);
+            if (handbrake || yaw * slide >= 0) return;
+            body.AddTorque(transform.up * (-yaw * SpinDamping * help * Mathf.InverseLerp(6, 22, Mathf.Abs(slide))));
+        }
+
+        void Steer(float speed, float slide, float help, float dt)
+        {
+            float rate = Mathf.Abs(input.x) > .05f ? 2.2f : 3.6f;
+            steer = Mathf.MoveTowards(steer, input.x, rate * dt);
+            float max = MaxSteer(speed);
+            float counter = Mathf.Sign(slide) * Mathf.Max(0, Mathf.Abs(slide) - 4) * CounterSteer * help * (handbrake ? .3f : 1);
+            shownSteer = Mathf.Clamp(steer + counter / max, -1.25f, 1.25f);
+            // Bent steering pulls to one side as soon as the car rolls.
+            float bent = Damage.Pull * Damage.PullDegrees * Mathf.Clamp(speed / 4, -1, 1);
+            Wheels[0].steerAngle = Wheels[1].steerAngle = shownSteer * max + bent;
+        }
+
+        float MaxSteer(float speed) => Mathf.Lerp(SteerAngleSlow, SteerAngleFast, Mathf.InverseLerp(2, 26, Mathf.Abs(speed)));
+
+        static void SetGrip(WheelCollider w, float forward, float side)
+        {
+            var f = w.forwardFriction;
+            f.stiffness = forward;
+            w.forwardFriction = f;
+            var s = w.sidewaysFriction;
+            s.stiffness = side;
+            w.sidewaysFriction = s;
         }
 
         void StabiliseAxle(int l, int r)
@@ -187,11 +390,6 @@ namespace Yol
         {
             float dt = Time.deltaTime;
             if (dt <= 0) return;
-            if (IsSpawned && IsOwner)
-            {
-                var c = new Vector3(Mathf.Round(steer * 50) / 50, Throttle, Brake);
-                if (controls.Value != c) controls.Value = c;
-            }
             Vector3 ctl = Controls;
             float speed = ForwardSpeed;
 
@@ -202,24 +400,35 @@ namespace Yol
                 Doors[i].localRotation = Quaternion.Euler(0, a, 0) * doorRest[i];
             }
 
+            tailgatePose = Mathf.MoveTowards(tailgatePose, IsSpawned && TrunkOpen ? 1 : 0, dt * 1.9f);
+            Tailgate.localRotation = Quaternion.Euler(Mathf.SmoothStep(0, 1, tailgatePose) * TailgateAngle, 0, 0) * tailgateRest;
+
             float smoothSteer = Mathf.Lerp(SteeringWheelAngle, ctl.x * 110, 1 - Mathf.Exp(-14 * dt));
             SteeringWheelAngle = smoothSteer;
             SteeringWheel.localRotation = Quaternion.AngleAxis(smoothSteer, SteeringAxis) * steeringRest;
             float kmh = Mathf.Abs(speed) * 3.6f;
             Needle.localRotation = Quaternion.Euler(0, 0, 135 - 270 * Mathf.Clamp01(kmh / 120)) * needleRest;
 
-            float maxSteer = Mathf.Lerp(SteerAngleSlow, SteerAngleFast, Mathf.InverseLerp(2, 26, Mathf.Abs(speed)));
-            spin = Mathf.Repeat(spin + speed / Wheels[0].radius * Mathf.Rad2Deg * dt, 360);
+            float maxSteer = MaxSteer(speed);
             for (int i = 0; i < 4; i++)
             {
+                bool inAir = i == JackedWheel, on = !IsSpawned || Damage.Mounted(i);
+                if (WheelMeshes[i].gameObject.activeSelf != on) WheelMeshes[i].gameObject.SetActive(on);
+                if (Hubs[i].activeSelf == on) Hubs[i].SetActive(!on);
+                float r = IsSpawned && Damage.Flat(i) && !inAir ? FlatRadius : WheelRadius, drop = .3f + (inAir ? Hang : .10f);
+                spin[i] = Mathf.Repeat(spin[i] + (i < 2 ? speed : RearSpeed) / r * Mathf.Rad2Deg * dt, 360);
                 Vector3 top = transform.TransformPoint(wheelRestPos[i] + Vector3.up * .3f);
-                float r = Wheels[i].radius, drop = .3f + .10f;
-                if (Physics.Raycast(top, -transform.up, out var hit, drop + r, groundMask, QueryTriggerInteraction.Ignore))
+                onGround[i] = Physics.Raycast(top, -transform.up, out var hit, drop + r, groundMask, QueryTriggerInteraction.Ignore);
+                if (onGround[i])
+                {
+                    contact[i] = hit.point;
                     drop = Mathf.Max(hit.distance - r, .3f - .10f);
+                }
                 WheelMeshes[i].localPosition = Vector3.Lerp(WheelMeshes[i].localPosition,
                     wheelRestPos[i] + Vector3.up * (.3f - drop), 1 - Mathf.Exp(-30 * dt));
                 WheelMeshes[i].localRotation = Quaternion.Euler(0, i < 2 ? smoothSteer / 110 * maxSteer : 0, 0)
-                    * Quaternion.Euler(spin, 0, 0) * wheelRest[i];
+                    * Quaternion.Euler(spin[i], 0, 0) * wheelRest[i];
+                Hubs[i].transform.SetLocalPositionAndRotation(WheelMeshes[i].localPosition, WheelMeshes[i].localRotation);
             }
         }
 
@@ -228,8 +437,8 @@ namespace Yol
         /// Free standing spot beside a seat's door, falling back to other sides of the car.
         public Vector3 ExitPoint(int seat)
         {
-            float side = seat % 2 == 0 ? -1 : 1, z = SeatAnchors[seat].localPosition.z;
-            Vector3[] spots = { new(side * 1.5f, 0, z - .1f), new(-side * 1.5f, 0, z - .1f), new(0, 0, -3f), new(0, 0, 3f) };
+            float side = seat % 2 == 0 ? -1 : 1, z = SeatAnchors[seat].localPosition.z - (seat < 2 ? .1f : .3f); // clear of the open door
+            Vector3[] spots = { new(side * 1.5f, 0, z), new(-side * 1.5f, 0, z), new(0, 0, -3f), new(0, 0, 3f) };
             foreach (var s in spots)
                 if (Stand(s, out var p) && !Physics.CheckCapsule(p + Vector3.up * .5f, p + Vector3.up * 1.4f, .27f, groundMask, QueryTriggerInteraction.Ignore))
                     return p;

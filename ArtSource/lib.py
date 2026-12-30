@@ -259,6 +259,23 @@ def blob(name, center, scale, key, sub=2, rot=None):
     return place(ob, center, rot)
 
 
+def wheel(s, at, R=.34, W=.105, metal="stone"):
+    """Parts of a road wheel turning around X, its face toward s (+1 or -1)."""
+    ps = [revolve("tire", [(-W * .75, .215), (-W, .245), (-W, .30), (-W * .72, .332), (W * .72, .332), (W, .30), (W, .245), (W * .75, .215)], "ink:-1", 32),
+          revolve("rimr", [(-W * .74, .20), (-W * .74, .222), (W * .80, .222), (W * .80, .20)], "cream", 28),
+          cyl("disc", (s * .045, 0, 0), .205, .02, "cream:-1", "X", 28),
+          cyl("cap", (s * .066, 0, 0), .075, .035, metal, "X", 20, .012)]
+    for k in range(8):
+        a = 2 * math.pi * k / 8
+        ps.append(cyl("hole", (s * .056, .14 * math.cos(a), .14 * math.sin(a)), .024, .003, "ink", "X", 10))
+    for k in range(22):
+        a = 2 * math.pi * k / 22
+        for side in (-1, 1):
+            b = a + (side > 0) * math.pi / 22
+            ps.append(box("lug", (side * .045, -.334 * math.sin(b), .334 * math.cos(b)), (.066, .055, .016), "ink:-1", rot=(math.degrees(b), 0, 0)))
+    return [place(o, at) for o in ps]
+
+
 def boolean(ob, cutter, op="DIFFERENCE", remove=True):
     m = ob.modifiers.new("bool", "BOOLEAN")
     m.object, m.operation, m.solver = cutter, op, "EXACT"

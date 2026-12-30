@@ -76,10 +76,26 @@ RH = raw_height(RX, RY)
 RH = np.convolve(np.concatenate([RH[-60:], RH, RH[:60]]), k / k.sum(), "valid")
 
 
+# --- petrol station lot, on the outer side of a flat straight ------------------------------
+STATION_I = 1240
+STX, STY = RX[STATION_I + 2] - RX[STATION_I - 2], RY[STATION_I + 2] - RY[STATION_I - 2]
+STX, STY = STX / math.hypot(STX, STY), STY / math.hypot(STX, STY)
+ST = np.array([RX[STATION_I] + STY * 13.5, RY[STATION_I] - STX * 13.5])
+
+
+def lot(x, y, margin=0.0):
+    """Distance outside the station's rectangle, 0 inside."""
+    a = np.abs((x - ST[0]) * STX + (y - ST[1]) * STY) - 10.5 - margin
+    b = np.abs((x - ST[0]) * STY - (y - ST[1]) * STX + 1.0) - 10 - margin
+    return np.hypot(np.maximum(a, 0), np.maximum(b, 0))
+
+
 def height(x, y):
     d, i = road_dist(x, y)
     w = 1 - sstep(4.5, 17, d)
-    return raw_height(x, y) * (1 - w) + (RH[i] - .06) * w
+    h = raw_height(x, y) * (1 - w) + (RH[i] - .06) * w
+    p = (1 - sstep(0, 9, lot(x, y))) * sstep(3.5, 6.5, d)
+    return h * (1 - p) + (RH[STATION_I] - .06) * p
 
 
 SPAWN_I = 1440 * 5 // 8
@@ -98,6 +114,70 @@ def ground(x, y):
     u, v = u - i, v - j
     a, b, c, d = GH[j, i], GH[j, i + 1], GH[j + 1, i + 1], GH[j + 1, i]
     return a + (b - a) * u + (c - b) * v if u >= v else a + (c - d) * u + (d - a) * v
+
+
+# --- road surface -------------------------------------------------------------------------
+# Too fine for the 3 m terrain grid, so the cells under the road are split FINE times (see terrain chunks).
+FINE, ROAD_EDGE = 8, 3.9
+road_rng = random.Random(11)  # its own dice, so the rest of the world stays put
+HOLES, PUDDLES, HUMPS = [], [], []  # (x, y, radius, depth), same, (road index, height)
+
+
+def beside(q, off):
+    q %= 1440
+    dx, dy = RX[(q + 2) % 1440] - RX[q - 2], RY[(q + 2) % 1440] - RY[q - 2]
+    l = math.hypot(dx, dy)
+    return RX[q] - dy / l * off, RY[q] + dx / l * off
+
+
+def plain(q, room):
+    """Away from the start and the station, where people walk and park."""
+    x, y = RX[q % 1440], RY[q % 1440]
+    return math.hypot(x - SP[0], y - SP[1]) > 24 + room and float(lot(np.array([x]), np.array([y]))[0]) > 9 + room
+
+
+# The loop in 24 stretches: smooth ones to breathe, then rough ones. Steps along it are about half a metre.
+for part in range(24):
+    q0, kind = part * 60, "smooth holes smooth hump puddle holes smooth hump".split()[part % 8]
+    if kind == "holes":
+        for _ in range(7):
+            q, r = q0 + road_rng.randrange(4, 56), road_rng.uniform(.55, .95)
+            if plain(q, 0):
+                HOLES.append((*beside(q, road_rng.choice((-1, 1)) * road_rng.uniform(.3, 1.9)), r, r * road_rng.uniform(.15, .20)))
+    elif kind == "hump":
+        q = q0 + road_rng.randrange(15, 45)
+        if plain(q, 0):
+            HUMPS.append((q, road_rng.uniform(.11, .15)))
+    elif kind == "puddle":
+        for lo, hi in ((6, 22), (36, 54)):
+            q = q0 + road_rng.randrange(lo, hi)
+            if not plain(q, 2):
+                continue
+            PUDDLES.append((*beside(q, road_rng.choice((-1, 1)) * road_rng.uniform(.5, 1.0)), road_rng.uniform(1.5, 1.9), .16))
+
+
+def pits(x, y):
+    """Depth of holes and puddles, metres."""
+    h = np.zeros(x.shape)
+    for px, py, r, depth in HOLES + PUDDLES:
+        q = np.hypot(x - px, y - py) / r
+        h = np.maximum(h, depth * (1 - sstep(.30, 1.0, q)))
+    return h
+
+
+def surface(x, y):
+    """Height of the road's own shape above the smooth terrain."""
+    d, _ = road_dist(x, y)
+    mask = (1 - sstep(2.9, ROAD_EDGE, d))
+    calm = sstep(13, 22, np.hypot(x - SP[0], y - SP[1])) * sstep(2, 8, lot(x, y))
+    h = .095 * (fbm(x / 1.9, y / 1.9, 120, 2) - .5) + .13 * (fbm(x / 6.5, y / 6.5, 130, 2) - .5)
+    h = h - .035 * np.exp(-((d - .8) / .30) ** 2) * (.5 + fbm(x / 14, y / 14, 140, 2))
+    for q, height in HUMPS:
+        tx, ty = beside(q, 1)
+        nx, ny = tx - RX[q], ty - RY[q]
+        along, across = (x - RX[q]) * ny - (y - RY[q]) * nx, (x - RX[q]) * nx + (y - RY[q]) * ny
+        h = h + height * np.exp(-(along / .62) ** 2) * (np.abs(across) < 6) * (np.abs(along) < 4)
+    return (h - pits(x, y)) * mask * calm
 
 
 # --- ground texture -----------------------------------------------------------------------
@@ -137,7 +217,23 @@ def ground_texture(n=2048):
     lay(sstep(3.5, 3.0, e), col("sand"))
     lay(sstep(.75, .35, np.abs(d - 1.05) + jitter * .5) * .85, col("gold", 1))
     lay(sstep(.50, .22, d + jitter * 1.1) * .6, col("moss", -1))
+    # trodden earth around the station and across to the road
+    o = lot(x, y) + jitter * 3
+    lay(sstep(2.6, 1.6, o) * .9 * sstep(2.9, 3.4, d), col("gold", 1))
+    lay(sstep(1.4, .6, o) * sstep(2.9, 3.4, d), col("sand"))
     lay(sstep(.66, .69, mid) * sstep(3.2, 2.4, e) * .5, col("sand", 1))
+    # holes: worn darker earth. puddles: a damp rim around the water
+    near = d < ROAD_EDGE
+    hole = np.zeros(x.shape)
+    hole[near] = pits(x[near], y[near]) + jitter[near] * .05
+    lay(sstep(.004, .02, hole) * .7, col("sand", 2))
+    lay(sstep(.03, .055, hole) * .9, col("gold"))
+    lay(sstep(.075, .12, hole) * .85, col("ochre"))
+    wet = np.full(x.shape, 9.0)
+    for px, py, r, _ in PUDDLES:
+        wet[near] = np.minimum(wet[near], np.hypot(x[near] - px, y[near] - py) / r)
+    lay(sstep(1.45, 1.05, wet + jitter * .5) * .9, col("ochre"))
+    lay(sstep(1.10, .95, wet + jitter * .3) * .8, col("umber"))
     return np.clip(np.round(img), 0, 255).astype(np.uint8)[::-1]
 
 
@@ -154,20 +250,42 @@ write_png(os.path.join(ART, "GroundDetail.png"), detail_texture())
 
 # --- terrain chunks ----------------------------------------------------------------------------
 gy, gx = np.gradient(GH, SIZE / CELLS)
-per = CELLS // CHUNKS
+per, STEP = CELLS // CHUNKS, SIZE / CELLS
+mid = lin[:-1] + STEP / 2
+split = road_dist(*np.meshgrid(mid, mid))[0] < ROAD_EDGE + STEP * .71 + .05  # [row, column]
+
+
+def fine_point(I, J):
+    """Position and normal at a point of the fine grid. Without road shape it lies exactly on the coarse triangles."""
+    x, y = I * STEP / FINE - SIZE / 2, J * STEP / FINE - SIZE / 2
+    a, b = min(I // FINE, CELLS - 1), min(J // FINE, CELLS - 1)
+    u, v = I / FINE - a, J / FINE - b
+    sx, sy = (((g[b, a] * (1 - u) + g[b, a + 1] * u) * (1 - v) + (g[b + 1, a] * (1 - u) + g[b + 1, a + 1] * u) * v) for g in (gx, gy))
+    return x, y, ground(x, y), sx, sy
+
+
 for cj in range(CHUNKS):
     for ci in range(CHUNKS):
-        vs, fs, ns = [], [], []
-        for j in range(per + 1):
-            for i in range(per + 1):
-                J, I = cj * per + j, ci * per + i
-                vs.append((lin[I], lin[J], GH[J, I]))
-                ns.append(Vector((-gx[J, I], -gy[J, I], 1)).normalized())
-        for j in range(per):
-            for i in range(per):
-                a = j * (per + 1) + i
-                b, c, d = a + 1, a + per + 2, a + per + 1
-                fs += [(a, b, c), (a, c, d)]
+        ids, fs = {}, []
+
+        def vert(I, J):
+            return ids.setdefault((I, J), len(ids))
+        for j in range(cj * per, (cj + 1) * per):
+            for i in range(ci * per, (ci + 1) * per):
+                n = FINE if split[j, i] else 1
+                s = FINE // n
+                for q in range(n):
+                    for p in range(n):
+                        I, J = i * FINE + p * s, j * FINE + q * s
+                        a, b, c, d = vert(I, J), vert(I + s, J), vert(I + s, J + s), vert(I, J + s)
+                        fs += [(a, b, c), (a, c, d)]
+        P = np.array([fine_point(I, J) for I, J in ids])
+        X, Y, E = P[:, 0], P[:, 1], .12
+        lift = surface(X, Y)
+        nx = P[:, 3] + (surface(X + E, Y) - surface(X - E, Y)) / (2 * E)
+        ny = P[:, 4] + (surface(X, Y + E) - surface(X, Y - E)) / (2 * E)
+        vs = [(float(x), float(y), float(z)) for x, y, z in zip(X, Y, P[:, 2] + lift)]
+        ns = [Vector((-a, -b, 1)).normalized() for a, b in zip(nx, ny)]
         me = bpy.data.meshes.new(f"Terrain_{ci}_{cj}")
         me.from_pydata(vs, [], fs)
         uv = me.uv_layers.new(name="UVMap")
@@ -185,6 +303,20 @@ t = m.node_tree.nodes.new("ShaderNodeTexImage")
 t.image = bpy.data.images.load(os.path.join(ART, "Ground.png"))
 m.node_tree.links.new(t.outputs["Color"], m.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
 m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 1
+
+# --- water in the puddles ------------------------------------------------------------------------
+water = []
+for n, (px, py, r, depth) in enumerate(PUDDLES):
+    level = ground(px, py) - .055
+    ring = [2 * math.pi * k / 28 for k in range(28)]
+    me = bpy.data.meshes.new(f"Water_{n}")
+    me.from_pydata([(px, py, level)] + [(px + r * 1.02 * math.cos(a), py + r * 1.02 * math.sin(a), level) for a in ring], [],
+                   [(0, k + 1, (k + 1) % 28 + 1) for k in range(28)])
+    me.uv_layers.new(name="UVMap")
+    me.materials.append(bpy.data.materials.get("Water") or bpy.data.materials.new("Water"))
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new(me.name, me))
+    water.append(dict(x=round(-px, 2), y=round(level, 2), z=round(-py, 2), w=round(r * .85, 2)))
+print("ROAD", len(HOLES), "holes", len(HUMPS), "humps", len(PUDDLES), "puddles", int(split.sum()), "fine cells")
 
 # --- grass, one mesh per terrain chunk -------------------------------------------------------------
 GRASS = ["moss", "moss:1", "olive:1", "gold:1", "moss:-1"]
@@ -204,12 +336,15 @@ for n, ts in enumerate(tufts):
     vs, fs, cs = [], [], []
     for x, y in ts:
         s, c = rng.uniform(.7, 1.35), rng.randrange(len(GRASS))
+        bare = lot(x, y) < .8  # still draws its random numbers, so the rest of the world stays put
         for b in range(6):
             a = rng.uniform(0, 6.28)
             r = rng.uniform(.02, .16) * s
             px, py = x + r * math.cos(a), y + r * math.sin(a)
             z = ground(px, py) - .03
             h, w, lean = rng.uniform(.16, .34) * s, .022 * s, rng.uniform(.04, .15) * s
+            if bare:
+                continue
             sx, sy = -math.sin(a) * w, math.cos(a) * w
             lx, ly = math.cos(a) * lean, math.sin(a) * lean
             i = len(vs)
@@ -217,6 +352,8 @@ for n, ts in enumerate(tufts):
                    (px - sx * .7 + lx * .4, py - sy * .7 + ly * .4, z + h * .6), (px + lx, py + ly, z + h)]
             fs += [(i, i + 1, i + 2, i + 3), (i + 3, i + 2, i + 4)]
             cs += [c, c]
+    if not vs:
+        continue
     me = bpy.data.meshes.new(f"Grass_{n}")
     me.from_pydata(vs, [], fs)
     uv = me.uv_layers.new(name="UVMap")
@@ -408,10 +545,12 @@ for kinds, count, rad, road, thr, lim in (
         put(rng.choice(kinds), x, y, None, rng.uniform(.8, 1.25), .08, rad)
         done += 1
 
+out = [o for o in out if lot(-o["x"], -o["z"]) > (3.5 if o["kind"][:4] in ("Pine", "Broa", "Popl") else 1.5)]
 tx, ty = tangent(SPAWN_I)
 wp = [(round(-RX[i], 2), round(float(RH[i]), 2), round(-RY[i], 2)) for i in range(0, 1440, 12)]
 data = dict(spawn=dict(x=float(-SP[0]), y=float(RH[SPAWN_I]), z=float(-SP[1]), yaw=heading(tx, ty)),
-            road=[dict(x=a, y=b, z=c) for a, b, c in wp], items=out)
+            station=dict(x=round(float(-ST[0]), 3), y=round(float(RH[STATION_I]) - .06, 3), z=round(float(-ST[1]), 3), yaw=round(heading(-STY, STX), 2)),
+            road=[dict(x=a, y=b, z=c) for a, b, c in wp], puddles=water, items=out)
 with open(os.path.join(ART, "World.json"), "w") as f:
     json.dump(data, f, separators=(",", ":"))
 from collections import Counter

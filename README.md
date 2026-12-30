@@ -20,11 +20,47 @@
 | Tuş | Yaya | Şoför |
 |---|---|---|
 | WASD | yürü | gaz, fren/geri, direksiyon |
-| E | kapı, koltuk | kapı, inme |
+| E | kapı, koltuk, bagaj, eşya al; basılı tut: doldur, kaldır, tamir, tuvalet | kapı, inme |
+| 1-6, tekerlek | eşya seç | eşya seç |
+| Sol tık | ye, iç, arkadaşına ver | ye, iç |
+| G / B | eşyayı at / çantayı bırak | camdan at |
 | Boşluk | zıpla | el freni |
 | Shift / R | koş | R: arabayı düzelt |
 
 Binmek: kapıya E, koltuğa E, kapıya tekrar E. İnmek: kapıya E, açık boşluğa bakıp E.
+
+## Sürüş
+
+- **Zemin:** toprak yol sıkı tutar. Yolun kenarı gevşektir, çimen kaydırır ve yavaşlatır.
+- **Arkadan itiş:** virajda gaza yüklenince arka açılır. Direksiyon kaymaya kendiliğinden biraz karşılık verir, gazı bırakmak arabayı toplar. Bu yardım 65 km/sa üstünde azalır.
+- **Yol:** düz bölümlerin arasında çukurlar, tümsekler ve çamurlu su birikintileri vardır.
+- **Çarpma:** herkes duyar ve sarsılır. Sert çarpmada yolcuların elindeki eşya fırlar.
+- **Vites** otomatiktir: 4 ileri, 1 geri. Gaz ve fren tuşa basınca kademeli artar.
+
+## Hasar ve tamir
+
+- **Çarpma** motoru zayıflatır, direksiyonu bir yana çektirir, kaportayı ezer. Yarının altına düşen motor duman çıkarır ve tekler. Araba hiçbir zaman tamamen durmaz, yalnızca yavaşlar.
+- **Lastikler** çukura hızlı girince ve yakın çarpmalarda yıpranır, sonunda patlar. Patlak lastik arabayı yavaşlatır ve o yana çeker. Hız göstergesinin üstünde neyin bozuk olduğu yazar.
+- **Teker değiştirmek:** arabayı durdur, bagajdan krikoyu al, tekerin başında E'yi basılı tut. Sonra tekeri sök, yere bırak, yedeği bagajdan getir, tak ve krikoyu geri al. Araba krikodayken gitmez.
+- **Motoru onarmak:** cebinde tamir takımı varken kaputun önünde E'yi basılı tut. Takım 3 kez kullanılır; motoru, direksiyonu ve kaportayı birlikte düzeltir.
+- **Bagaj:** arkadan E ile aç. 2 teker, 2 bidon ve 6 küçük eşya sığar. Elindekini koymak için boş yere, almak için eşyaya bak. Kapağı kapatmak için kapağa bak. Bagaj açıkken sert çarparsan bir eşya düşer.
+
+Yolculuğa bagajda yedek teker, bidon, kriko ve tamir takımıyla çıkılır. Benzinlikte yenileri vardır. Hasar ayarları `CarDamage.cs` içindedir.
+
+Sürüş ayarları `Car.cs` (**Feel**, **Grip**, **Help in a slide**) ve `Engine.cs` içindedir. Değiştirince `Tools/playtest.sh <klasör> drive` hızlanma, fren ve kayma açılarını ölçer.
+
+Esc menüsündeki **Kamera hareketi** ayarı baş hareketini ve sarsıntıyı azaltır ya da kapatır. **Ses** de oradadır.
+
+## Hayatta kalmak
+
+- **Tokluk ve su** azalır. Biri biterse bayılırsın. Arkadaşın **ilk yardım çantasıyla** 90 saniye içinde kaldırabilir. Kimse gelmezse ölürsün: eşyaların olduğun yerde kalır, benzinlikte uyanırsın. Ayakta kimse yoksa bu 8 saniye sürer.
+- **Tuvalet** yedikçe ve içtikçe dolar. Benzinlikteki WC'yi ya da bir çalıyı kullan. Çalıda tuvalet kâğıdın yoksa veya altına kaçırırsan kötü kokarsın; çeşmede yıkanırsın.
+- **Eşya:** 2 cebin var. Sırt çantası 4 yer daha açar, bırakılınca içindekiler onunla kalır.
+- **Benzin:** bidonu bagajdan al, sol arkadaki depo kapağında E'yi basılı tut. Boş bidonu benzinlikteki pompada doldur.
+
+Benzinlik, başlangıçtan ileri doğru yaklaşık 170 metrede. Rafları 90 saniyede bir yenilenir.
+
+Süreler `Player` prefabındaki **Needs**, yakıt `Car` prefabındaki **Fuel**, yiyecek değerleri `Items.cs` içinde ayarlanır. Prefablar yeniden oluşturulunca Inspector değişiklikleri silinir; kalıcı değişikliği kodda yap.
 
 ## Renkler
 
@@ -37,8 +73,19 @@ Yeni renk eklerken `Scripts/Palette.cs` (kod), `UI/Theme.uss` (arayüz) veya `Ar
 |---|---|
 | `Player.cs` | yürüme, bakış, E etkileşimi, koltuk |
 | `PlayerBody.cs` | vücut pozu: yürüyüş, oturma, eller direksiyonda, ayaklar pedalda |
-| `Car.cs` | kapılar, araba fiziği ve sürüş ayarları (Inspector'da "Feel") |
-| `CarSync.cs` | arabanın hareketini yolculara akıcı biçimde aktarır |
+| `Car.cs` | kapılar, araba fiziği ve sürüş ayarları (Inspector'da "Feel", "Grip") |
+| `Engine.cs` | motor devri, tork ve otomatik vites |
+| `CarEffects.cs` | motor, lastik, tümsek ve çarpma sesi, toz, su sıçraması |
+| `CarCrash.cs` | çarpmanın şiddeti, elden fırlayan ve bagajdan düşen eşyalar |
+| `CarDamage.cs` | motor, direksiyon, lastik ve kaporta hasarı, duman |
+| `CameraFeel.cs` | arabadayken baş hareketi, sarsıntı, hızla genişleyen görüş |
+| `Options.cs` | oyuncunun ses ve kamera ayarı |
+| `RoadPath.cs` | yolun ve su birikintilerinin yeri, zeminin ne kadar gevşek olduğu |
+| `CarSync.cs` | arabanın hareketini, pedalları ve motor devrini yolculara akıcı biçimde aktarır |
+| `Item.cs`, `Items.cs` | eşyanın nerede olduğu, düşmesi; eşya türleri ve değerleri |
+| `Inventory.cs` | cepler, çanta, alma, atma, kullanma |
+| `Needs.cs` | açlık, susuzluk, tuvalet, bayılma |
+| `Station.cs` | benzinliğin rafları ve başlangıç eşyaları |
 | `GameSession.cs` | oyun kurma, katılma, 4 kişi sınırı |
 | `SteamRoom.cs` | Steam bağlantısı, oda, davet, arkadaş listesi |
 | `SteamTransport.cs` | Netcode paketlerini Steam üzerinden taşır |
@@ -65,7 +112,12 @@ blender -b -P ArtSource/car.py
 
 Sonra Unity'de **Yola Çık > Sahneyi ve prefabları yeniden oluştur**. Bu komut `Drive.unity` sahnesinin ve `Prefabs/` klasörünün üzerine yazar.
 
+Sesleri `ArtSource/sounds.py` aynı şekilde üretir. Gerçek kayıt kullanmak için `Art/Sounds` içindeki WAV dosyasını değiştir; motor kaydının devrini `GameBuilder.cs` içindeki `CarSounds` satırına yaz.
+
+Yolun çukurları, tümsekleri ve suları `ArtSource/world.py` içindeki "road surface" bölümündedir.
+
 ## Test
 
 `Tools/unity.sh BuildTest`, ardından `Tools/playtest.sh <klasör>` (4 kişi) veya `Tools/playtest.sh <klasör> solo`.
+`drive` sürüşü ölçer: vites, tutunma, kayma, ses. `road` bozuk yolu, kamera hareketini ve iki kişiyle çarpmayı dener. `car` koltuklardan görüşü, bagajı, teker değişimini ve motor tamirini dener. `goods` eşyaları, benzinliği ve yakıtı, `rescue` iki kişiyle bayılma ve yardımlaşmayı dener.
 `steam` aynı 4 kişilik testi Steam soketleriyle yapar, `steamroom` gerçek bir Steam odası açıp kapatır (ikisi için Steam açık olmalı).

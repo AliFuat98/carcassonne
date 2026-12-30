@@ -39,6 +39,11 @@ ModelImporter:
       assembly: UnityEngine.CoreModule
       name: Tail
     second: {fileID: 2100000, guid: 419696cb4416afa4f8300f0a81b0f879, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Water
+    second: {fileID: 2100000, guid: 80597ac706ea28c4eac2196de0f4a267, type: 2}
   materials:
     materialImportMode: 2
     materialName: 0

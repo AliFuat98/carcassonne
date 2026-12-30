@@ -4,6 +4,8 @@ using System.Linq;
 using Steamworks;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.UIElements;
 
 namespace Yol
@@ -20,10 +22,29 @@ namespace Yol
         TextField address;
         Button host, join, mode;
         bool paused;
+        Car noFuel;
         float nextList;
         readonly HashSet<CSteamID> called = new();
         /// Remembered between games. Without Steam only the local network works.
         static bool? lanChoice;
+        public Texture2D[] Icons;
+        public Volume Post;
+
+        class SlotView { public VisualElement Box, Icon; public Label Key, Amount; }
+        readonly SlotView[] slots = new SlotView[Inventory.MaxSlots + 1]; // the last one shows both hands
+        VisualElement progress, progressFill, food, water, bladder, fuel, down;
+        Label held, downText, toast, carState;
+        Vignette vignette;
+        static string note;
+        static float noteUntil;
+
+        /// Short message for the local player.
+        public static void Notify(string text)
+        {
+            note = text;
+            noteUntil = Time.unscaledTime + 5;
+        }
+
         static bool Lan { get => lanChoice ?? !SteamRoom.Ready; set => lanChoice = value; }
 
         void OnEnable()
@@ -34,6 +55,13 @@ namespace Yol
             speedBox = root.Q("speedBox"); speed = root.Q<Label>("speed"); hints = root.Q<Label>("hints");
             message = root.Q<Label>("message"); lan = root.Q<Label>("lan"); count = root.Q<Label>("count");
             address = root.Q<TextField>("address"); host = root.Q<Button>("host"); join = root.Q<Button>("join");
+            progress = root.Q("progress"); progressFill = root.Q("progressFill"); held = root.Q<Label>("held"); toast = root.Q<Label>("toast");
+            food = root.Q("food"); water = root.Q("water"); bladder = root.Q("bladder"); fuel = root.Q("fuel");
+            carState = root.Q<Label>("carState");
+            down = root.Q("down"); downText = root.Q<Label>("downText");
+            if (Post) Post.profile.TryGet(out vignette); // a copy, so the asset stays untouched
+            for (int i = 0; i < slots.Length; i++) slots[i] = MakeSlot(root.Q("slots"), i);
+            note = null;
             address.value = PlayerPrefs.GetString("yol.address", "127.0.0.1");
             steamMenu = root.Q("steamMenu"); lanMenu = root.Q("lanMenu"); mode = root.Q<Button>("mode");
             rooms = root.Q<ScrollView>("rooms"); friends = root.Q<ScrollView>("friends"); noRooms = root.Q<Label>("noRooms");
@@ -44,7 +72,74 @@ namespace Yol
             address.RegisterCallback<NavigationSubmitEvent>(_ => Join(), TrickleDown.TrickleDown);
             root.Q<Button>("quit").clicked += Application.Quit;
             root.Q<Button>("resume").clicked += () => SetPaused(false);
+            Bind(root.Q<Slider>("volume"), root.Q<Label>("volumeValue"), Options.Volume, v => Options.Volume = v);
+            Bind(root.Q<Slider>("motion"), root.Q<Label>("motionValue"), Options.Motion, v => Options.Motion = v);
             root.Q<Button>("leave").clicked += () => GameSession.Instance.Leave();
+        }
+
+        static void Bind(Slider slider, Label value, float now, Action<float> set)
+        {
+            void Write(float percent) => value.text = percent < .5f ? "Kapalı" : $"%{percent:0}";
+            slider.SetValueWithoutNotify(now * 100);
+            Write(now * 100);
+            slider.RegisterValueChangedCallback(e => { set(e.newValue / 100); Write(e.newValue); });
+        }
+
+        static SlotView MakeSlot(VisualElement row, int i)
+        {
+            var v = new SlotView { Box = new VisualElement(), Icon = new VisualElement(), Key = new Label(i < Inventory.MaxSlots ? (i + 1).ToString() : ""), Amount = new Label() };
+            v.Box.AddToClassList("slot");
+            v.Box.EnableInClassList("slot--hands", i == Inventory.MaxSlots);
+            v.Icon.AddToClassList("slot__icon");
+            v.Key.AddToClassList("slot__key");
+            v.Amount.AddToClassList("slot__amount");
+            v.Box.Add(v.Icon);
+            v.Box.Add(v.Key);
+            v.Box.Add(v.Amount);
+            row.Add(v.Box);
+            return v;
+        }
+
+        void ShowBag(Inventory bag)
+        {
+            var now = bag.Held;
+            int count = bag.SlotCount;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                bool hands = i == Inventory.MaxSlots;
+                var it = hands ? bag.Hands : i < count ? bag.Slot(i) : null;
+                var v = slots[i];
+                Show(v.Box, hands ? it : i < count);
+                v.Box.EnableInClassList("slot--on", hands || i == bag.Selected && !bag.Hands);
+                v.Icon.style.backgroundImage = it ? new StyleBackground(Icons[(int)it.Kind]) : new StyleBackground(StyleKeyword.None);
+                v.Amount.text = !it || it.Info.Full == 1 ? "" : $"{it.Amount:0}{it.Info.Unit}";
+            }
+            Show(held, now);
+            if (!now) return;
+            string empty = now.Info.Edible && now.Amount <= 0 ? " (boş)" : "";
+            held.text = now.Name + empty + (bag.UseText != null ? $"   Sol tık {bag.UseText}" : "") + "   G at";
+        }
+
+        static void Bar(VisualElement e, float percent, bool urgent)
+        {
+            e.style.width = Length.Percent(Mathf.Clamp(percent, 0, 100));
+            e.EnableInClassList("need__fill--urgent", urgent);
+        }
+
+        void ShowNeeds(Needs n)
+        {
+            bool blink = Mathf.Repeat(Time.unscaledTime, .8f) < .4f;
+            Bar(food, n.Food, n.Food < Needs.Low && blink);
+            Bar(water, n.Water, n.Water < Needs.Low && blink);
+            Bar(bladder, n.Bladder, n.Bladder > Needs.Urgent && blink);
+            Show(down, n.Down);
+            if (n.Down)
+            {
+                bool help = Player.All.Exists(p => !p.Down);
+                downText.text = (help ? "Bir arkadaşın seni ilk yardım çantasıyla kaldırabilir." : "Yardım edecek kimse yok.") + $"\n{Mathf.CeilToInt(n.SecondsLeft)} saniye sonra benzinlikte uyanacaksın.";
+            }
+            float weak = n.Down ? 1 : Mathf.Clamp01(1 - Mathf.Min(n.Food, n.Water) / 18);
+            if (vignette) vignette.intensity.value = Mathf.Lerp(.2f, .58f, weak * (n.Down ? 1 : .85f + .15f * Mathf.Sin(Time.time * 3)));
         }
 
         void Join()
@@ -113,11 +208,42 @@ namespace Yol
             if (p.Prompt != null) promptText.text = p.Prompt;
             Show(key, p.PromptUsable);
             crosshair.EnableInClassList("crosshair--active", p.PromptUsable);
+            Show(progress, p.Progress > 0);
+            progressFill.style.width = Length.Percent(p.Progress * 100);
+            ShowBag(p.Inventory);
+            ShowNeeds(p.Needs);
+            Show(toast, note != null && Time.unscaledTime < noteUntil);
+            toast.text = note;
             Show(speedBox, p.Car);
-            if (p.Car) speed.text = Mathf.RoundToInt(Mathf.Abs(p.Car.ForwardSpeed) * 3.6f).ToString();
-            hints.text = !p.Car ? "WASD yürü   Shift koş   Boşluk zıpla   Esc menü"
+            if (p.Car)
+            {
+                speed.text = Mathf.RoundToInt(Mathf.Abs(p.Car.ForwardSpeed) * 3.6f).ToString();
+                float full = p.Car.Fuel / p.Car.Tank * 100;
+                Bar(fuel, full, full < 15 && Mathf.Repeat(Time.unscaledTime, .8f) < .4f);
+                if (p.Car.Fuel <= 0 && noFuel != p.Car) Notify("Benzin bitti. Bagajdaki bidonu kullan ya da benzinlikten doldur.");
+                noFuel = p.Car.Fuel <= 0 ? p.Car : null;
+            }
+            string trouble = p.Car ? Trouble(p.Car) : null;
+            Show(carState, trouble != null);
+            carState.text = trouble;
+            hints.text = !p.Car ? p.Inventory.Bag ? "WASD yürü   Shift koş   1-6 eşya seç   B çantayı bırak   Esc menü" : "WASD yürü   Shift koş   1-2 eşya seç   Esc menü"
                 : p.SeatIndex == 0 ? "W gaz   S fren / geri   A D direksiyon   Boşluk el freni   R düzelt"
                 : "İnmek için kapıyı aç, dışarı bak ve E'ye bas";
+        }
+
+        /// What is wrong with the car, one line each, or null.
+        static string Trouble(Car car)
+        {
+            var d = car.Damage;
+            var lines = new List<string>();
+            if (car.JackedWheel >= 0) lines.Add("Araba krikoda");
+            for (int i = 0; i < Car.Seats; i++)
+                if (!d.Mounted(i)) lines.Add($"{CarDamage.WheelNames[i]} teker sökülü");
+                else if (d.Flat(i)) lines.Add($"{CarDamage.WheelNames[i]} lastik patlak");
+                else if (d.Tyre(i) < .35f) lines.Add($"{CarDamage.WheelNames[i]} lastik yıpranmış");
+            if (d.Engine < .9f) lines.Add($"Motor %{d.Engine * 100:0}");
+            if (Mathf.Abs(d.Pull) > .15f) lines.Add(d.Pull > 0 ? "Direksiyon sağa çekiyor" : "Direksiyon sola çekiyor");
+            return lines.Count > 0 ? string.Join("\n", lines) : null;
         }
 
         void ListRooms()

@@ -20,11 +20,11 @@ namespace Yol.EditorTools
     public static class GameBuilder
     {
         const string Root = "Assets/Game/", ScenePath = Root + "Scenes/Drive.unity";
-        const int LayerPlayer = 6, LayerCar = 7, LayerInteract = 8;
+        const int LayerPlayer = 6, LayerCar = 7, LayerInteract = 8, LayerItem = 9;
 
-        [Serializable] class Item { public string kind; public float x, y, z, yaw, scale; }
+        [Serializable] class Prop { public string kind; public float x, y, z, yaw, scale; }
         [Serializable] class Spawn { public float x, y, z, yaw; }
-        [Serializable] class World { public Spawn spawn; public Vector3[] road; public Item[] items; }
+        [Serializable] class World { public Spawn spawn, station; public Vector3[] road; public Vector4[] puddles; public Prop[] items; }
 
         static readonly Dictionary<string, Material> mats = new();
 
@@ -34,11 +34,13 @@ namespace Yol.EditorTools
             Settings();
             Textures();
             Materials();
+            Sounds();
             Models();
             var props = Props();
             var car = CarPrefab();
             var player = PlayerPrefab();
-            Scene(props, car, player);
+            var item = ItemPrefab();
+            Scene(props, car, player, item);
             AssetDatabase.SaveAssets();
             Debug.Log("BUILDER done");
         }
@@ -74,10 +76,14 @@ namespace Yol.EditorTools
             layers.GetArrayElementAtIndex(LayerPlayer).stringValue = "Player";
             layers.GetArrayElementAtIndex(LayerCar).stringValue = "Car";
             layers.GetArrayElementAtIndex(LayerInteract).stringValue = "Interact";
+            layers.GetArrayElementAtIndex(LayerItem).stringValue = "Item";
             tags.ApplyModifiedPropertiesWithoutUndo();
             Physics.IgnoreLayerCollision(LayerPlayer, LayerCar, true);
             Physics.IgnoreLayerCollision(LayerPlayer, LayerPlayer, true);
             for (int i = 0; i < 32; i++) Physics.IgnoreLayerCollision(LayerInteract, i, true);
+            // Dropped things only touch the ground and buildings, so they never trip a player or the car.
+            Physics.IgnoreLayerCollision(LayerItem, LayerPlayer, true);
+            Physics.IgnoreLayerCollision(LayerItem, LayerCar, true);
             // A host that loses focus must keep running or everyone else freezes.
             PlayerSettings.runInBackground = true;
             PlayerSettings.resizableWindow = true;
@@ -104,6 +110,12 @@ namespace Yol.EditorTools
             Tex("Ground", t => { t.anisoLevel = 8; t.wrapMode = TextureWrapMode.Clamp; t.textureCompression = TextureImporterCompression.CompressedHQ; });
             Tex("GroundDetail", t => { t.sRGBTexture = false; t.anisoLevel = 8; t.wrapMode = TextureWrapMode.Repeat; });
         }
+
+        static Texture2D[] Icons() => Enum.GetNames(typeof(ItemKind)).Select(n =>
+        {
+            Tex("Icons/" + n, t => { t.mipmapEnabled = false; t.alphaIsTransparency = true; t.npotScale = TextureImporterNPOTScale.None; t.wrapMode = TextureWrapMode.Clamp; t.textureCompression = TextureImporterCompression.Uncompressed; });
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "Art/Icons/" + n + ".png");
+        }).ToArray();
 
         static void Tex(string name, Action<TextureImporter> set)
         {
@@ -165,24 +177,24 @@ namespace Yol.EditorTools
             var glassColor = Palette.Tone(Palette.Sage, 2);
             glassColor.a = .16f;
             var glass = Lit("Glass", glassColor, .85f);
-            glass.SetFloat("_Surface", 1);
-            glass.SetFloat("_Blend", 0);
-            glass.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            glass.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            glass.SetFloat("_SrcBlendAlpha", 1);
-            glass.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
-            glass.SetFloat("_ZWrite", 0);
-            glass.SetFloat("_Cull", 0);
-            glass.SetFloat("_BlendModePreserveSpecular", 0);
-            glass.SetOverrideTag("RenderType", "Transparent");
-            glass.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            glass.SetShaderPassEnabled("DepthOnly", false);
-            glass.SetShaderPassEnabled("ShadowCaster", false);
-            glass.renderQueue = (int)RenderQueue.Transparent;
+            Transparent(glass);
+
+            var pool = Color.Lerp(Palette.Taupe, Palette.Sage, .55f); // sky on muddy water
+            pool.a = .72f;
+            Transparent(Lit("Water", pool, .92f));
 
             Emit(Lit("Glow", Palette.Tone(Palette.Cream, 3), .5f), Palette.Tone(Palette.Cream, 2) * .55f);
             Emit(Lit("Tail", Palette.Tone(Palette.Wine, 1), .5f), Palette.Rust * .5f);
             for (int i = 0; i < 4; i++) Lit("Accent_" + i, Palette.Players[i], .12f);
+            Lit("Stink", Palette.Moss, 0);
+            var dust = Mat("Dust", "Universal Render Pipeline/Particles/Unlit"); // each puff brings its own palette colour
+            dust.SetColor("_BaseColor", Color.white);
+            dust.SetTexture("_BaseMap", PuffTexture());
+            Transparent(dust);
+            // no hard line where a puff meets the ground
+            dust.SetFloat("_SoftParticlesEnabled", 1);
+            dust.SetVector("_SoftParticleFadeParams", new Vector4(0, 1 / .5f, 0, 0));
+            dust.EnableKeyword("_SOFTPARTICLES_ON");
             mats["Accent"] = mats["Accent_0"];
 
             var sky = Mat("Sky", "Yol/Palette Sky");
@@ -195,13 +207,98 @@ namespace Yol.EditorTools
             sky.SetVector("_SunDir", -(SunRotation * Vector3.forward));
         }
 
+        static void Transparent(Material m)
+        {
+            m.SetFloat("_Surface", 1);
+            m.SetFloat("_Blend", 0);
+            m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            m.SetFloat("_SrcBlendAlpha", 1);
+            m.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
+            m.SetFloat("_ZWrite", 0);
+            m.SetFloat("_Cull", 0);
+            m.SetFloat("_BlendModePreserveSpecular", 0);
+            m.SetOverrideTag("RenderType", "Transparent");
+            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            m.SetShaderPassEnabled("DepthOnly", false);
+            m.SetShaderPassEnabled("ShadowCaster", false);
+            m.renderQueue = (int)RenderQueue.Transparent;
+        }
+
+        /// White cloud with a soft, slightly lumpy edge.
+        static Texture2D PuffTexture()
+        {
+            const int n = 64;
+            string p = Root + "Materials/Puff.asset";
+            var t = AssetDatabase.LoadAssetAtPath<Texture2D>(p);
+            if (!t) AssetDatabase.CreateAsset(t = new Texture2D(n, n, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp }, p);
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    float r = new Vector2(x - n / 2 + .5f, y - n / 2 + .5f).magnitude / (n / 2);
+                    float lump = Mathf.PerlinNoise(x * .11f + 3, y * .11f + 7) - .5f;
+                    t.SetPixel(x, y, new Color(1, 1, 1, Mathf.SmoothStep(1, 0, Mathf.InverseLerp(.15f, .95f, r + lump * .35f)) * Mathf.InverseLerp(1, .85f, r)));
+                }
+            t.Apply();
+            EditorUtility.SetDirty(t);
+            return t;
+        }
+
         static Quaternion SunRotation => Quaternion.Euler(40, 128, 0);
+
+        // --- sounds ------------------------------------------------------------------------------------------
+
+        /// Sound name and, for the engine, the rpm it plays at. ArtSource/sounds.py makes them.
+        static readonly (string name, float rpm)[] CarSounds = { ("Engine_Low", 1000), ("Engine_Mid", 2300), ("Engine_High", 4000), ("Roll", 0), ("Skid", 0), ("Bump", 0), ("Crash", 0), ("Splash", 0), ("Burst", 0) };
+
+        static void Sounds()
+        {
+            foreach (var (name, _) in CarSounds)
+            {
+                string p = Root + "Art/Sounds/" + name + ".wav";
+                AssetDatabase.ImportAsset(p);
+                var imp = (AudioImporter)AssetImporter.GetAtPath(p);
+                imp.forceToMono = true;
+                var s = imp.defaultSampleSettings;
+                s.loadType = AudioClipLoadType.DecompressOnLoad;
+                s.compressionFormat = AudioCompressionFormat.PCM; // compressed loops click at the seam
+                imp.defaultSampleSettings = s;
+                imp.SaveAndReimport();
+            }
+        }
+
+        static AudioClip Clip(string name)
+        {
+            var c = AssetDatabase.LoadAssetAtPath<AudioClip>(Root + "Art/Sounds/" + name + ".wav");
+            return c ? c : throw new Exception("Missing sound " + name);
+        }
+
+        static AudioSource Loop(Transform at, string name)
+        {
+            var a = Speaker(at);
+            a.clip = Clip(name);
+            a.loop = a.playOnAwake = true;
+            a.volume = 0;
+            return a;
+        }
+
+        static AudioSource Speaker(Transform at)
+        {
+            var a = at.gameObject.AddComponent<AudioSource>();
+            a.playOnAwake = false;
+            a.spatialBlend = 1;
+            a.spread = 60;
+            a.dopplerLevel = 0; // the camera rides along, frame timing would make it warble
+            a.minDistance = 3;
+            a.maxDistance = 120;
+            return a;
+        }
 
         // --- models ------------------------------------------------------------------------------------------
 
         static void Models()
         {
-            foreach (var n in new[] { "Car", "Character", "Terrain", "Props" })
+            foreach (var n in new[] { "Car", "Character", "Terrain", "Props", "Items", "Station" })
             {
                 string p = Root + "Art/Models/" + n + ".fbx";
                 AssetDatabase.ImportAsset(p);
@@ -210,11 +307,11 @@ namespace Yol.EditorTools
                 imp.avatarSetup = ModelImporterAvatarSetup.NoAvatar;
                 imp.importAnimation = false;
                 imp.importCameras = imp.importLights = imp.importBlendShapes = false;
-                imp.isReadable = n is "Props" or "Terrain";
+                imp.isReadable = n is "Props" or "Terrain" or "Station" or "Car"; // the car's body crumples
                 imp.importNormals = ModelImporterNormals.Import;
                 imp.importTangents = ModelImporterTangents.None;
                 imp.meshCompression = ModelImporterMeshCompression.Off;
-                foreach (var m in new[] { "Palette", "Glass", "Glow", "Tail", "Accent", "Ground", "Foliage" })
+                foreach (var m in new[] { "Palette", "Glass", "Glow", "Tail", "Accent", "Ground", "Foliage", "Water" })
                     imp.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), m), mats[m]);
                 imp.SaveAndReimport();
             }
@@ -263,6 +360,7 @@ namespace Yol.EditorTools
                     k.center = new Vector3(0, .5f, 0);
                     k.size = new Vector3(3.2f, 1, .14f);
                 }
+                else if (c.name.StartsWith("Bush")) Spot(g.transform, InteractKind.Bush, Vector3.up * .5f, .85f);
                 result[c.name] = Save(g, c.name);
             }
             return result;
@@ -277,6 +375,19 @@ namespace Yol.EditorTools
             b.size = size;
             b.isTrigger = trigger;
             return typeof(T) == typeof(BoxCollider) ? b as T : g.AddComponent<T>();
+        }
+
+        static Interactable Spot(Transform parent, InteractKind kind, Vector3 center, float radius)
+        {
+            var g = new GameObject(kind + "Trigger") { layer = LayerInteract };
+            g.transform.SetParent(parent, false);
+            var s = g.AddComponent<SphereCollider>();
+            s.center = center;
+            s.radius = radius;
+            s.isTrigger = true;
+            var it = g.AddComponent<Interactable>();
+            it.Kind = kind;
+            return it;
         }
 
         static Transform Anchor(Transform parent, string name, Vector3 world)
@@ -311,21 +422,21 @@ namespace Yol.EditorTools
             var body = new[]
             {
                 Box<BoxCollider>(root.transform, "Hull", LayerCar, new Vector3(0, .74f, 0), new Vector3(1.68f, .56f, 4.2f), false),
-                Box<BoxCollider>(root.transform, "Cabin", LayerCar, new Vector3(0, 1.34f, -.72f), new Vector3(1.42f, .66f, 2.4f), false),
-                Box<BoxCollider>(root.transform, "Luggage", LayerCar, new Vector3(0, 1.82f, -.85f), new Vector3(1.1f, .30f, 1.65f), false),
+                Box<BoxCollider>(root.transform, "Cabin", LayerCar, new Vector3(0, 1.375f, -.72f), new Vector3(1.42f, .73f, 2.4f), false),
+                Box<BoxCollider>(root.transform, "Luggage", LayerCar, new Vector3(0, 1.89f, -.85f), new Vector3(1.1f, .30f, 1.65f), false),
             };
             foreach (var b in body) b.sharedMaterial = slide;
             car.BodyColliders = body;
 
             car.Doors = new Transform[4]; car.SeatAnchors = new Transform[4]; car.HandlesOutside = new Transform[4];
-            car.HandlesInside = new Transform[4]; car.WheelMeshes = new Transform[4]; car.Wheels = new WheelCollider[4];
+            car.HandlesInside = new Transform[4]; car.Hubs = new GameObject[4]; car.WheelMeshes = new Transform[4]; car.Wheels = new WheelCollider[4];
             for (int i = 0; i < 4; i++)
             {
                 float side = i % 2 == 0 ? -1 : 1;
                 bool front = i < 2;
                 var door = car.Doors[i] = Find(model, "Door_" + i);
                 if (Quaternion.Angle(door.rotation, Quaternion.identity) > .1f) throw new Exception("Door not baked " + door.eulerAngles);
-                float len = front ? 1.0f : .77f;
+                float len = front ? 1.14f : .63f;
                 Tag(Box<Interactable>(door, "DoorTrigger", LayerInteract, new Vector3(-side * .03f, .31f, -len / 2), new Vector3(.20f, 1.15f, len), true), InteractKind.Door, i, car);
                 car.HandlesOutside[i] = Anchor(door, "HandleOutside", Find(model, "HandleOut_" + i).position);
                 car.HandlesInside[i] = Anchor(door, "HandleInside", new Vector3(side * .70f, .90f, door.position.z - .24f));
@@ -336,6 +447,10 @@ namespace Yol.EditorTools
                 Tag(Box<Interactable>(root.transform, "Doorway" + i, LayerInteract, new Vector3(side * .80f, 1.02f, door.position.z - len / 2 - .12f), new Vector3(.22f, 1.25f, len + .24f), true), InteractKind.Doorway, i, car);
 
                 var wm = car.WheelMeshes[i] = Find(model, "Wheel_" + i);
+                car.Hubs[i] = Find(model, "Hub_" + i).gameObject;
+                car.Hubs[i].SetActive(false);
+                var at = Spot(root.transform, InteractKind.Wheel, new Vector3(side * .80f, .34f, wm.position.z), .36f);
+                (at.Index, at.Car) = (i, car);
                 var wg = new GameObject("WheelCollider" + i) { layer = LayerCar };
                 wg.transform.SetParent(root.transform, false);
                 wg.transform.localPosition = wm.position + Vector3.up * .10f;
@@ -355,7 +470,98 @@ namespace Yol.EditorTools
             car.Needle = Find(model, "Needle");
             car.PedalGas = Find(model, "PedalGas");
             car.PedalBrake = Find(model, "PedalBrake");
+            car.FuelCap = Find(model, "FuelCap");
+            Spot(root.transform, InteractKind.FuelCap, car.FuelCap.position, .16f).Car = car;
+            Spot(root.transform, InteractKind.Hood, new Vector3(0, .95f, 1.65f), .55f).Car = car;
+
+            car.Tailgate = Find(model, "Tailgate");
+            car.TailgateHandle = Anchor(car.Tailgate, "Handle", Find(model, "TailgateHandle").position);
+            Tag(Box<Interactable>(car.Tailgate, "TailgateTrigger", LayerInteract, new Vector3(0, -.52f, -.12f), new Vector3(1.30f, 1.05f, .26f), true), InteractKind.Tailgate, 0, car);
+            Tag(Box<Interactable>(root.transform, "TrunkTrigger", LayerInteract, new Vector3(0, .95f, -1.60f), new Vector3(1.36f, .80f, .86f), true), InteractKind.Trunk, 0, car);
+            var slots = new List<Transform>();
+            void Slot(float x, float y, float z, Quaternion turn)
+            {
+                var a = Anchor(root.transform, "Trunk" + slots.Count, new Vector3(x, y, z));
+                a.rotation = turn;
+                slots.Add(a);
+            }
+            // two wheels lying down, two jerrycans, three small things on each shelf
+            for (int i = 0; i < 2; i++) Slot(-.155f, .688f + i * .215f, -1.22f, Quaternion.Euler(-90, 0, 0));
+            foreach (float z in new[] { -1.36f, -1.77f }) Slot(.34f, .578f, z, Quaternion.Euler(0, 180, 0));
+            foreach (float side in new[] { -1f, 1f })
+                foreach (float z in new[] { -1.83f, -1.55f, -1.27f }) Slot(side * .62f, .837f, z, Quaternion.Euler(0, -90 * side, 0));
+            car.TrunkSlots = slots.ToArray();
+            Effects(root);
             return Save(root, "Car");
+        }
+
+        static void Effects(GameObject root)
+        {
+            var fx = root.AddComponent<CarEffects>();
+            var engine = Anchor(root.transform, "EngineSound", new Vector3(0, .7f, 1.4f));
+            fx.EngineLoops = CarSounds.Where(s => s.rpm > 0).Select(s => Loop(engine, s.name)).ToArray();
+            fx.LoopRpm = CarSounds.Where(s => s.rpm > 0).Select(s => s.rpm).ToArray();
+            fx.Muffler = engine.gameObject.AddComponent<AudioLowPassFilter>();
+            var tyres = Anchor(root.transform, "RollSound", new Vector3(0, .2f, 0));
+            fx.Roll = Loop(tyres, "Roll");
+            fx.RollTone = tyres.gameObject.AddComponent<AudioLowPassFilter>();
+            fx.Skid = Loop(Anchor(root.transform, "SkidSound", new Vector3(0, .2f, -1.2f)), "Skid");
+            fx.Hits = Speaker(Anchor(root.transform, "HitSound", new Vector3(0, .5f, .4f)));
+            (fx.BumpClip, fx.CrashClip, fx.SplashClip) = (Clip("Bump"), Clip("Crash"), Clip("Splash"));
+            root.AddComponent<CarCrash>();
+
+            fx.Dust = Particles(root.transform, "Dust", 300);
+            var ps = fx.Dust;
+            var slow = ps.limitVelocityOverLifetime;
+            slow.enabled = true;
+            slow.limit = .25f;
+            slow.dampen = .06f;
+            Grow(ps);
+            var harm = root.AddComponent<CarDamage>();
+            harm.BurstClip = Clip("Burst");
+            harm.Panels = new[] { "Body", "BodyGlass", "Tailgate", "TailgateGlass" }.Select(n => Find(root, n).GetComponent<MeshFilter>()).ToArray();
+            harm.Smoke = Particles(root.transform, "Smoke", 80);
+            var rise = harm.Smoke.main;
+            rise.gravityModifier = -.05f;
+            Grow(harm.Smoke);
+
+            fx.Water = Particles(root.transform, "Water", 200);
+            var drops = fx.Water.main;
+            drops.gravityModifier = 1.1f;
+        }
+
+        /// Puffs swell and fade.
+        static void Grow(ParticleSystem ps)
+        {
+            var size = ps.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1, new AnimationCurve(new Keyframe(0, .3f, 0, 2.4f), new Keyframe(1, 1)));
+            var fade = new Gradient();
+            fade.SetKeys(new[] { new GradientColorKey(Color.white, 0) }, new[] { new GradientAlphaKey(0, 0), new GradientAlphaKey(1, .04f), new GradientAlphaKey(.55f, .45f), new GradientAlphaKey(0, 1) });
+            var color = ps.colorOverLifetime;
+            color.enabled = true;
+            color.color = fade;
+        }
+
+        /// A system that only shows what CarEffects emits.
+        static ParticleSystem Particles(Transform parent, string name, int max)
+        {
+            var g = Anchor(parent, name, Vector3.zero).gameObject;
+            var ps = g.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = ps.main;
+            main.playOnAwake = true;
+            main.maxParticles = max;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            var emission = ps.emission;
+            emission.enabled = false; // CarEffects emits
+            var shape = ps.shape;
+            shape.enabled = false;
+            var r = g.GetComponent<ParticleSystemRenderer>();
+            r.sortMode = ParticleSystemSortMode.Distance;
+            r.sharedMaterial = mats["Dust"];
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            return ps;
         }
 
         static T Mat<T>(string file) where T : UnityEngine.Object, new()
@@ -403,9 +609,15 @@ namespace Yol.EditorTools
             cap.isTrigger = true;
             Network(root);
             var p = root.AddComponent<Player>();
+            root.AddComponent<Inventory>();
+            var needs = root.AddComponent<Needs>();
+            needs.Stink = Stink(root.transform);
             p.Capsule = cap;
             var model = (GameObject)PrefabUtility.InstantiatePrefab(Model("Character"), root.transform);
             var body = p.Body = model.AddComponent<PlayerBody>();
+            var aim = Box<Interactable>(model.transform, "PlayerTrigger", LayerInteract, new Vector3(0, .95f, 0), new Vector3(.52f, 1.6f, .46f), true);
+            aim.Kind = InteractKind.Player;
+            aim.Player = p;
             var skins = model.GetComponentsInChildren<SkinnedMeshRenderer>();
             if (skins.Length != 2) throw new Exception("Expected 2 skinned meshes, got " + skins.Length);
             foreach (var s in skins) { s.updateWhenOffscreen = true; s.gameObject.layer = LayerPlayer; s.quality = SkinQuality.Bone2; }
@@ -415,9 +627,116 @@ namespace Yol.EditorTools
             return Save(root, "Player");
         }
 
+        /// Little puffs that rise around someone who needs a wash.
+        static ParticleSystem Stink(Transform parent)
+        {
+            var g = new GameObject("Stink");
+            g.transform.SetParent(parent, false);
+            g.transform.localPosition = Vector3.up * .95f;
+            var ps = g.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = ps.main;
+            main.playOnAwake = false;
+            main.startLifetime = 1.9f;
+            main.startSpeed = .12f;
+            main.startSize = new ParticleSystem.MinMaxCurve(.05f, .11f);
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.gravityModifier = -.03f;
+            var emission = ps.emission;
+            emission.rateOverTime = 7;
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = .42f;
+            var size = ps.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1, new AnimationCurve(new Keyframe(0, 0), new Keyframe(.25f, 1), new Keyframe(1, 0)));
+            var r = g.GetComponent<ParticleSystemRenderer>();
+            r.renderMode = ParticleSystemRenderMode.Mesh;
+            r.mesh = Resources.GetBuiltinResource<Mesh>("Sphere.fbx");
+            r.sharedMaterial = mats["Stink"];
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            return ps;
+        }
+
+        /// One networked prefab for every kind; the kind picks the model.
+        static GameObject ItemPrefab()
+        {
+            var root = new GameObject("Item") { layer = LayerItem };
+            var no = root.AddComponent<NetworkObject>();
+            no.AutoObjectParentSync = false;
+            var rb = root.AddComponent<Rigidbody>();
+            rb.mass = 1;
+            rb.angularDamping = 3;
+            rb.linearDamping = .1f;
+            rb.isKinematic = true;
+            rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            var it = root.AddComponent<Item>();
+            it.Body = rb;
+            var kinds = Enum.GetNames(typeof(ItemKind));
+            it.Models = new GameObject[kinds.Length];
+            it.Solids = new Collider[kinds.Length];
+            var source = Model("Items");
+            for (int i = 0; i < kinds.Length; i++)
+            {
+                var from = Find(source, kinds[i]);
+                var mesh = from.GetComponent<MeshFilter>().sharedMesh;
+                var m = it.Models[i] = new GameObject(kinds[i]) { layer = LayerItem };
+                m.transform.SetParent(root.transform, false);
+                m.AddComponent<MeshFilter>().sharedMesh = mesh;
+                m.AddComponent<MeshRenderer>().sharedMaterials = from.GetComponent<MeshRenderer>().sharedMaterials;
+                m.SetActive(false);
+                // On the root, so hiding a model never changes the physics.
+                var b = root.AddComponent<BoxCollider>();
+                b.center = mesh.bounds.center;
+                b.size = mesh.bounds.size;
+                b.enabled = false;
+                it.Solids[i] = b;
+            }
+            var raised = Find(source, "JackUp");
+            it.RaisedJack = new GameObject("JackUp") { layer = LayerItem };
+            it.RaisedJack.transform.SetParent(root.transform, false);
+            it.RaisedJack.AddComponent<MeshFilter>().sharedMesh = raised.GetComponent<MeshFilter>().sharedMesh;
+            it.RaisedJack.AddComponent<MeshRenderer>().sharedMaterials = raised.GetComponent<MeshRenderer>().sharedMaterials;
+            it.RaisedJack.SetActive(false);
+            var spot = Spot(root.transform, InteractKind.Item, Vector3.zero, .15f);
+            spot.Item = it;
+            it.Trigger = spot.GetComponent<SphereCollider>();
+            return Save(root, "Item");
+        }
+
+        static Station BuildStation(Spawn at, GameObject itemPrefab)
+        {
+            var root = new GameObject("Station");
+            root.transform.SetPositionAndRotation(new Vector3(at.x, at.y, at.z), Quaternion.Euler(0, at.yaw, 0));
+            var station = root.AddComponent<Station>();
+            station.ItemPrefab = itemPrefab.GetComponent<Item>();
+            var stock = new List<Station.Goods>();
+            foreach (Transform c in Model("Station").transform)
+            {
+                if (c.TryGetComponent(out MeshFilter filter))
+                {
+                    var g = new GameObject(c.name) { isStatic = true };
+                    g.transform.SetParent(root.transform, false);
+                    g.AddComponent<MeshFilter>().sharedMesh = filter.sharedMesh;
+                    g.AddComponent<MeshRenderer>().sharedMaterials = c.GetComponent<MeshRenderer>().sharedMaterials;
+                    if (c.name == "Station") g.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
+                    continue;
+                }
+                var a = new GameObject(c.name).transform;
+                a.SetParent(root.transform, false);
+                a.localPosition = c.localPosition;
+                var part = c.name.Split('_');
+                if (part[0] == "Goods") stock.Add(new Station.Goods { Kind = Enum.Parse<ItemKind>(part[1]), At = a });
+                else if (part[0] == "Rest") station.Rest = a;
+                else Spot(a, Enum.Parse<InteractKind>(part[0]), Vector3.zero, part[0] == "Tap" ? .38f : .45f);
+            }
+            station.Stock = stock.ToArray();
+            return station;
+        }
+
         // --- scene ------------------------------------------------------------------------------------------------
 
-        static void Scene(Dictionary<string, GameObject> props, GameObject carPrefab, GameObject playerPrefab)
+        static void Scene(Dictionary<string, GameObject> props, GameObject carPrefab, GameObject playerPrefab, GameObject itemPrefab)
         {
             var world = JsonUtility.FromJson<World>(File.ReadAllText(Root + "Art/World.json"));
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -451,7 +770,7 @@ namespace Yol.EditorTools
             var terrain = new GameObject("Terrain").transform;
             foreach (Transform c in Model("Terrain").transform)
             {
-                bool grass = c.name.StartsWith("Grass");
+                bool grass = c.name.StartsWith("Grass"), water = c.name.StartsWith("Water");
                 var g = new GameObject(c.name) { isStatic = true };
                 g.transform.SetParent(terrain, false);
                 g.transform.localPosition = c.localPosition;
@@ -459,8 +778,8 @@ namespace Yol.EditorTools
                 g.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var r = g.AddComponent<MeshRenderer>();
                 r.sharedMaterials = c.GetComponent<MeshRenderer>().sharedMaterials;
-                r.shadowCastingMode = grass ? ShadowCastingMode.Off : ShadowCastingMode.On;
-                if (!grass) g.AddComponent<MeshCollider>().sharedMesh = mesh;
+                r.shadowCastingMode = grass || water ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                if (!grass && !water) g.AddComponent<MeshCollider>().sharedMesh = mesh;
             }
 
             var scenery = new GameObject("Scenery").transform;
@@ -471,7 +790,12 @@ namespace Yol.EditorTools
                 g.transform.localScale = Vector3.one * it.scale;
                 g.isStatic = true;
             }
-            new GameObject("Road").AddComponent<RoadPath>().Points = world.road;
+            var road = new GameObject("Road").AddComponent<RoadPath>();
+            road.Points = world.road;
+            road.Puddles = world.puddles;
+
+            var station = BuildStation(world.station, itemPrefab);
+            road.Yard = station.transform;
 
             var sp = world.spawn;
             var car = (GameObject)PrefabUtility.InstantiatePrefab(carPrefab);
@@ -487,6 +811,18 @@ namespace Yol.EditorTools
                 if (!Physics.Raycast(p + Vector3.up * 10, Vector3.down, out var hit, 30, 1)) throw new Exception("No ground under spawn " + i);
                 points[i] = Anchor(spawns, "Spawn" + i, hit.point + Vector3.up * .05f);
                 points[i].rotation = car.transform.rotation * Quaternion.Euler(0, side < 0 ? 90 : -90, 0);
+            }
+
+            // what the four friends start with, beside the car
+            var start = new GameObject("StartingGoods").transform;
+            var first = new[] { ItemKind.Bag, ItemKind.Canteen, ItemKind.Canteen, ItemKind.Apple, ItemKind.Apple, ItemKind.Sandwich, ItemKind.FirstAid, ItemKind.Paper };
+            for (int i = 0; i < first.Length; i++)
+            {
+                Vector3 p = car.transform.TransformPoint(new Vector3(-.9f + (i % 4) * .6f, 0, -3.3f - i / 4 * .55f));
+                if (!Physics.Raycast(p + Vector3.up * 10, Vector3.down, out var hit, 30, 1)) throw new Exception("No ground under starting item " + i);
+                var a = Anchor(start, first[i].ToString(), hit.point);
+                a.rotation = Quaternion.FromToRotation(Vector3.up, hit.normal) * car.transform.rotation * Quaternion.Euler(0, 180, 0);
+                station.Stock = station.Stock.Append(new Station.Goods { Kind = first[i], At = a, Once = true }).ToArray();
             }
 
             var cam = new GameObject("Main Camera") { tag = "MainCamera" }.AddComponent<Camera>();
@@ -511,6 +847,7 @@ namespace Yol.EditorTools
             var list = AssetDatabase.LoadAssetAtPath<NetworkPrefabsList>(listPath);
             if (!list) AssetDatabase.CreateAsset(list = ScriptableObject.CreateInstance<NetworkPrefabsList>(), listPath);
             if (!list.Contains(playerPrefab)) list.Add(new NetworkPrefab { Prefab = playerPrefab });
+            if (!list.Contains(itemPrefab)) list.Add(new NetworkPrefab { Prefab = itemPrefab });
             EditorUtility.SetDirty(list);
             nm.NetworkConfig.Prefabs.NetworkPrefabsLists = new List<NetworkPrefabsList> { list };
 
@@ -530,7 +867,9 @@ namespace Yol.EditorTools
             var ui = new GameObject("HUD").AddComponent<UIDocument>();
             ui.panelSettings = panel;
             ui.visualTreeAsset = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(Root + "UI/Hud.uxml");
-            ui.gameObject.AddComponent<Hud>();
+            var hud = ui.gameObject.AddComponent<Hud>();
+            hud.Icons = Icons();
+            hud.Post = volume;
             if (!panel.themeStyleSheet || !ui.visualTreeAsset) throw new Exception("UI assets missing");
 
             EditorSceneManager.SaveScene(scene, ScenePath);
