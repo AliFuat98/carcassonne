@@ -133,16 +133,19 @@ namespace Yol
                 string how = sprint ? "run" : "walk";
                 next.Move = Vector2.up;
                 next.Sprint = sprint;
-                yield return new WaitForSeconds(.8f);
+                yield return new WaitForSeconds(1.2f);
                 Transform head = Find(body, "Head"), hips = Find(body, "Hips");
-                float viewLo = 9, viewHi = -9, headLo = 9, headHi = -9, slide = 0;
+                float viewLo = 9, viewHi = -9, upLo = 9, upHi = -9, headLo = 9, headHi = -9, slide = 0;
                 Vector3 last = Vector3.zero;
                 Transform foot = Find(body, "Foot_L");
                 var slides = new List<float>();
                 for (float end = Time.time + 1.6f; Time.time < end;)
                 {
+                    yield return new WaitForEndOfFrame(); // player and camera of the same frame
                     float view = me.InverseTransformPoint(Camera.main.transform.position).x, h = me.InverseTransformPoint(head.position).x;
                     (viewLo, viewHi, headLo, headHi) = (Mathf.Min(viewLo, view), Mathf.Max(viewHi, view), Mathf.Min(headLo, h), Mathf.Max(headHi, h));
+                    float up = me.InverseTransformPoint(Camera.main.transform.position).y;
+                    (upLo, upHi) = (Mathf.Min(upLo, up), Mathf.Max(upHi, up));
                     float low = me.InverseTransformPoint(foot.position).y;
                     if (last != Vector3.zero && low < .105f) slides.Add((foot.position - last).magnitude / Time.deltaTime);
                     last = low < .105f ? foot.position : Vector3.zero;
@@ -152,7 +155,7 @@ namespace Yol
                 }
                 if (slides.Count > 0) { slides.Sort(); slide = slides[slides.Count / 2]; }
                 Check(headHi - headLo > .04f, $"{how}: the body waddles {(headHi - headLo) * 100:0.0} cm side to side");
-                Check(viewHi - viewLo < .035f, $"{how}: the own view only {(viewHi - viewLo) * 100:0.0} cm");
+                Check(viewHi - viewLo < .006f && upHi - upLo < .012f, $"{how}: the own view only {(viewHi - viewLo) * 100:0.0} cm to the side and {(upHi - upLo) * 100:0.0} cm up and down");
                 Check(slide < .5f, $"{how}: a foot on the ground stays put (slides {slide:0.00} m/s)");
                 Me.Body.SetOwnerView(false);
                 for (int i = 0; i < 4; i++)

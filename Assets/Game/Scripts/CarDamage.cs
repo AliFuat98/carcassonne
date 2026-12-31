@@ -214,7 +214,7 @@ namespace Yol
                 flapped[i] = 0;
                 effects.Hits.PlayOneShot(effects.BumpClip, FlapVolume);
             }
-            if (engine.Value >= Smoking || car.Rpm < 200) return;
+            if (engine.Value >= Smoking || car.Rpm < 135) return;
             float sick = 1 - engine.Value / Smoking;
             smokeDue += Mathf.Lerp(5, 24, sick) * Time.deltaTime;
             for (; smokeDue >= 1; smokeDue--)

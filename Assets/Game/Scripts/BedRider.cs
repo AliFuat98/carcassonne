@@ -212,7 +212,7 @@ namespace Yol
 
         bool Reaches(Car truck, Item it) => it && truck.Cargo.Has(it) && Vector3.Distance(transform.position + Vector3.up * .5f, it.transform.position) < 3.2f;
 
-        /// Put what is in the hands on the bed, near a place in the truck's space.
+        /// Put what is in the hands on the bed, on the place its owner chose in the truck's space.
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
         public void PlaceRpc(NetworkBehaviourReference truckRef, Vector2 wish, byte turn)
         {
@@ -221,10 +221,13 @@ namespace Yol
             Vector3 at = truck.transform.TransformPoint(new Vector3(wish.x, CarCargo.Floor, wish.y));
             if (Vector3.Distance(at, transform.position + Vector3.up * .5f) > 4) return;
             if (!player.Bed && !truck.GateOpen) return;
-            if (truck.Cargo.FindSpot(it, wish, turn, PlaceReach(player.Bed), Deepest(player.Bed), out var spot)) truck.Cargo.ServerPlace(it, spot, turn);
+            if (truck.Cargo.Fit(it, wish, turn, Nudge, Deepest(player.Bed), out var spot)) truck.Cargo.ServerPlace(it, spot, turn);
         }
 
-        public static float PlaceReach(bool onBed) => onBed ? .45f : 2.4f;
+        /// How far goods may move aside from the chosen place to fit in.
+        public const float Nudge = .8f;
+        /// How far away from the feet they can be put down.
+        public static float PlaceReach(bool onBed) => onBed ? 2.1f : 3;
         public static float Deepest(bool onBed) => onBed ? CarCargo.Front : CarCargo.FromGround;
 
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]

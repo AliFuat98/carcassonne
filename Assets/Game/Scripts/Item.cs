@@ -97,6 +97,8 @@ namespace Yol
         public GameObject[] Models;
         /// The first of the goods is ItemKind.Melons. How each looks when it is worth little, and tied down.
         public GameObject[] Broken, Straps;
+        /// Straps over the shoulders of whoever carries the fridge.
+        public GameObject Sling;
         public Collider[] Solids;
         public SphereCollider Trigger;
         public Rigidbody Body;
@@ -228,8 +230,8 @@ namespace Yol
                 origin.Value = startOrigin;
             }
             for (int i = 0; i < Models.Length; i++) Models[i].SetActive(i == (int)Kind);
-            Trigger.radius = Kind switch { ItemKind.Wheel => .40f, ItemKind.Bag => .27f, ItemKind.Jerrycan => .22f, ItemKind.Melons or ItemKind.Eggs => .33f, ItemKind.Fridge => .42f, _ => .13f };
-            Trigger.transform.localPosition = Vector3.up * (Kind == ItemKind.Wheel ? .44f : Kind == ItemKind.Fridge ? .75f : Kind is ItemKind.Bag or ItemKind.Jerrycan or ItemKind.Melons ? .22f : Kind == ItemKind.Eggs ? .15f : .07f);
+            Trigger.radius = Kind switch { ItemKind.Wheel => .40f, ItemKind.Bag => .27f, ItemKind.Jerrycan => .22f, ItemKind.Melons or ItemKind.Eggs => .33f, ItemKind.Fridge => .52f, _ => .13f };
+            Trigger.transform.localPosition = Vector3.up * (Kind == ItemKind.Wheel ? .44f : Kind == ItemKind.Fridge ? .85f : Kind is ItemKind.Bag or ItemKind.Jerrycan or ItemKind.Melons ? .22f : Kind == ItemKind.Eggs ? .15f : .07f);
             place.OnValueChanged += Moved;
             All.Add(this);
             var p = place.Value;
@@ -334,6 +336,8 @@ namespace Yol
         void Show(bool on)
         {
             var m = Models[(int)Kind];
+            bool worn = on && Info.OnBack && place.Value.Where == ItemWhere.Hands;
+            if (Sling.activeSelf != worn) Sling.SetActive(worn);
             if (Info.Goods)
             {
                 int i = (int)Kind - (int)ItemKind.Melons;

@@ -193,7 +193,7 @@ namespace Yol
         {
             revs = Mathf.Lerp(revs, car.Rpm, 1 - Mathf.Exp(-9 * dt)); // a flywheel: no jumps at gear changes
             float idle = car.Engine.Idle, rpm = revs < idle ? revs : idle + (revs - idle) * RevRange;
-            float volume = EngineVolume * Mathf.InverseLerp(150, 700, revs) * Mathf.Lerp(.55f, 1, load);
+            float volume = EngineVolume * Mathf.InverseLerp(100, 470, revs) * Mathf.Lerp(.55f, 1, load);
             for (int i = 0; i < EngineLoops.Length; i++)
             {
                 // Neighbouring loops hand over at equal power.

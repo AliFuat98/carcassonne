@@ -46,7 +46,15 @@ namespace Yol.EditorTools
         }
 
         [MenuItem("Yola Çık/Windows sürümü al")]
-        public static void BuildRelease() => Build("Builds/YolaCik/YolaCik.exe", BuildOptions.None);
+        /// While somebody plays the last build its files are locked: the new one then goes to a folder beside it.
+        public static void BuildRelease() => Build(Playing("Builds/YolaCik/YolaCik.exe") ? "Builds/YolaCik_yeni/YolaCik.exe" : "Builds/YolaCik/YolaCik.exe", BuildOptions.None);
+
+        static bool Playing(string exe)
+        {
+            if (!File.Exists(exe)) return false;
+            try { using (File.Open(exe, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) return false; }
+            catch (IOException) { return true; }
+        }
 
         public static void BuildTest() => Build("Builds/Test/Test.exe", BuildOptions.Development);
 
@@ -230,9 +238,30 @@ namespace Yol.EditorTools
             var glass = Lit("Glass", glassColor, .85f);
             Transparent(glass);
 
+            var tulle = Palette.Tone(Palette.Cream, 3);
+            tulle.a = .5f;
+            Transparent(Lit("Tulle", tulle, 0));
+
             var pool = Color.Lerp(Palette.Taupe, Palette.Sage, .55f); // sky on muddy water
             pool.a = .72f;
             Transparent(Lit("Water", pool, .92f));
+
+            // Where nothing fits, the ghost stands inside other goods: it shows through them.
+            void Ghost(string name, Color c, bool through, float alpha = .42f)
+            {
+                var m = Mat(name, "Yol/Ghost");
+                Color edge = Palette.Tone(c, 3);
+                (c.a, edge.a) = (alpha, Mathf.Max(alpha, .9f));
+                m.SetColor("_Color", c);
+                m.SetColor("_Edge", edge);
+                m.SetFloat("_FillTest", (float)(through ? CompareFunction.Never : CompareFunction.LessEqual));
+                m.SetFloat("_ZTest", (float)(through ? CompareFunction.Always : CompareFunction.LessEqual));
+                m.renderQueue = (int)RenderQueue.Transparent;
+            }
+            Ghost("GhostFree", Palette.Moss, false);
+            Ghost("GhostTaken", Palette.Rust, true, .3f);
+            Ghost("FrameFree", Palette.Tone(Palette.Cream, 3), false, 1);
+            Ghost("FrameTaken", Palette.Tone(Palette.Rust, 1), true, 1);
 
             Lit("Stink", Palette.Moss, 0);
             var dust = Mat("Dust", "Universal Render Pipeline/Particles/Unlit"); // each puff brings its own palette colour
@@ -361,7 +390,7 @@ namespace Yol.EditorTools
                 // The terrain keeps one version: its pieces would come apart at the seams.
                 imp.generateMeshLods = n != "Terrain";
                 imp.meshCompression = ModelImporterMeshCompression.Off;
-                foreach (var m in new[] { "Palette", "Glass", "Ground", "Foliage", "Water" }) // a whole character wears its player's material
+                foreach (var m in new[] { "Palette", "Glass", "Tulle", "Ground", "Foliage", "Water" }) // a whole character wears its player's material
                     imp.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), m), mats[n == "Character" && m == "Palette" ? "Accent" : m]);
                 imp.SaveAndReimport();
             }
@@ -524,10 +553,29 @@ namespace Yol.EditorTools
             car.SteeringWheel = Find(model, "SteeringWheel");
             car.SteeringAxis = (Find(model, "SteeringAxis").position - car.SteeringWheel.position).normalized;
             car.Needle = Find(model, "Needle");
+            // Bright enough to notice from the corner of the eye.
+            var shine = Solid("Lamp");
+            shine.SetColor("_Glow", new Color(5, 1.9f, 1)); // white light would wash the red out
+            car.NeedleRpm = Find(model, "NeedleRpm");
+            car.NeedleFuel = Find(model, "NeedleFuel");
+            GameObject Lamp(string n)
+            {
+                var g = Find(model, "Lamp" + n).gameObject;
+                g.GetComponent<MeshRenderer>().sharedMaterial = shine;
+                g.SetActive(false);
+                return g;
+            }
+            car.LampFuel = Lamp("Fuel");
+            car.LampGate = Lamp("Gate");
+            car.LampHatch = Lamp("Hatch");
+            car.LampDoors = new[] { Lamp("Door_0"), Lamp("Door_1") };
+            Decor(root, model);
             car.PedalGas = Find(model, "PedalGas");
             car.PedalBrake = Find(model, "PedalBrake");
             car.FuelCap = Find(model, "FuelCap");
             car.Key = Find(model, "Key");
+            car.GearLever = Find(model, "GearLever");
+            car.GearKnob = Anchor(car.GearLever, "Knob", Find(model, "GearKnob").position);
             Spot(root.transform, InteractKind.FuelCap, car.FuelCap.position, .20f).Car = car;
             Spot(root.transform, InteractKind.Hood, new Vector3(0, 1.30f, 2.55f), .78f).Car = car;
 
@@ -561,12 +609,31 @@ namespace Yol.EditorTools
             return Save(root, "Car");
         }
 
+        /// What dangles and nods in the cab. Small things in the shade: none of them needs a shadow of its own.
+        static void Decor(GameObject root, GameObject model)
+        {
+            var beads = Find(model, "Beads");
+            Find(model, "Tassel").SetParent(beads, true);
+            var decor = root.AddComponent<CabDecor>();
+            decor.Parts = new[]
+            {
+                new CabDecor.Swing { Part = beads, Hz = 1.5f, Damping = .20f, Gain = .7f, Side = 24, Ahead = 15, Back = 9 },
+                new CabDecor.Swing { Part = Find(model, "Tassel"), From = 0, Hz = 3.4f, Damping = .30f, Side = 32, Ahead = 22, Back = 16 },
+                new CabDecor.Swing { Part = Find(model, "Scent"), Hz = 1.25f, Damping = .18f, Gain = .7f, Side = 24, Ahead = 18, Back = 24 },
+                new CabDecor.Swing { Part = Find(model, "Valance"), Hz = 1.9f, Damping = .22f, Side = 1, Ahead = 6, Back = 12, Hinge = true },
+                new CabDecor.Swing { Part = Find(model, "DogHead"), Hz = 2.1f, Damping = .10f, Side = 18, Ahead = 18, Back = 18, Nods = true },
+            };
+            decor.Small = new[] { "Beads", "Tassel", "Scent", "Valance", "DogHead", "Needle", "NeedleRpm", "NeedleFuel" }.Select(n => (Renderer)Find(model, n).GetComponent<MeshRenderer>()).ToArray();
+            foreach (var r in model.GetComponentsInChildren<MeshRenderer>(true))
+                if (r.name.StartsWith("Lamp") || decor.Small.Contains(r)) r.shadowCastingMode = ShadowCastingMode.Off;
+        }
+
         static void Effects(GameObject root)
         {
             var fx = root.AddComponent<CarEffects>();
             var engine = Anchor(root.transform, "EngineSound", new Vector3(0, 1.1f, 2.5f));
             fx.EngineLoops = CarSounds.Where(s => s.rpm > 0).Select(s => Loop(engine, s.name)).ToArray();
-            fx.LoopRpm = CarSounds.Where(s => s.rpm > 0).Select(s => s.rpm).ToArray();
+            fx.LoopRpm = CarSounds.Where(s => s.rpm > 0).Select(s => s.rpm / 1.5f).ToArray(); // a big engine sounds like that at two thirds of the revs
             fx.Starter = Loop(engine, "Starter");
             fx.CoughClip = Clip("Cough");
             fx.Exhaust = Find(root, "Exhaust");
@@ -678,6 +745,8 @@ namespace Yol.EditorTools
             cap.isTrigger = true;
             Network(root);
             var p = root.AddComponent<Player>();
+            (p.GhostFree, p.GhostTaken, p.FrameFree, p.FrameTaken) = (mats["GhostFree"], mats["GhostTaken"], mats["FrameFree"], mats["FrameTaken"]);
+            p.FrameMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
             root.AddComponent<Inventory>();
             root.AddComponent<BedRider>();
             var needs = root.AddComponent<Needs>();
@@ -775,6 +844,7 @@ namespace Yol.EditorTools
             var goods = kinds.Skip((int)ItemKind.Melons).ToArray();
             it.Broken = goods.Select(k => Part(k + "Bad")).ToArray();
             it.Straps = goods.Select(k => Part(k + "Strap")).ToArray();
+            it.Sling = Part("FridgeSling");
             var raised = Find(source, "JackUp");
             it.RaisedJack = new GameObject("JackUp") { layer = LayerItem };
             it.RaisedJack.transform.SetParent(root.transform, false);

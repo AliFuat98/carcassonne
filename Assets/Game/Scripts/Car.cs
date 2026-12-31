@@ -21,12 +21,18 @@ namespace Yol
         public Transform[] WheelMeshes;
         public WheelCollider[] Wheels;
         public Collider[] BodyColliders;
-        public Transform SteeringWheel, Needle, PedalGas, PedalBrake;
+        public Transform SteeringWheel, PedalGas, PedalBrake;
+        /// On the dash: speed, revs and fuel, and lamps for a nearly empty tank and for whatever stands open.
+        public Transform Needle, NeedleRpm, NeedleFuel;
+        public GameObject LampFuel, LampGate, LampHatch;
+        public GameObject[] LampDoors;
         public Transform FuelCap;
         /// The lid of the tool locker under the bed, and the board at the back of the bed.
         public Transform Hatch, HatchHandle, Gate, GateHandle;
         /// The ignition key, turning about its own x axis.
         public Transform Key;
+        /// Goes to the other side at every gear change, forward or back, with the driver's hand on its knob.
+        public Transform GearLever, GearKnob;
         /// Brake drums, seen while a wheel is off.
         public GameObject[] Hubs;
         /// Places for spare wheels and in the tool locker, see TrunkSlot.
@@ -88,7 +94,7 @@ namespace Yol
         EngineState motor;
         float cranked, shudder, keyPose;
         bool gasHeld = true, missed;
-        Quaternion keyRest;
+        Quaternion keyRest, leverRest;
         const int HatchBit = 1 << Seats, GateBit = 2 << Seats;
         const float WheelRadius = .44f, FlatRadius = .35f, Hang = .05f; // a lifted wheel hangs this much lower
         readonly float[] spin = new float[WheelCount];
@@ -100,7 +106,11 @@ namespace Yol
         int jacked = -1, jackedFrame = -1;
         Quaternion[] doorRest = new Quaternion[Seats], wheelRest = new Quaternion[WheelCount];
         Vector3[] wheelRestPos = new Vector3[WheelCount];
-        Quaternion steeringRest, needleRest;
+        Quaternion steeringRest, needleRest, rpmRest, fuelRest;
+        float shownFuel, dialRise;
+        /// What the rev needle shows: the speed of the truck in this gear. A wheel that leaves the ground in a bump
+        /// races for a moment, and with it the engine; the needle stays calm.
+        public float DialRevs { get; private set; }
         CarSync sync;
         static int groundMask;
 
@@ -119,6 +129,7 @@ namespace Yol
         /// Drives the steering wheel and feet on every client.
         public Vector3 Controls => Simulating ? new Vector3(shownSteer, Throttle, Brake) : sync.Controls;
         public float Rpm => Simulating ? Engine.Rpm : sync.Rpm;
+        public int Gear => Simulating ? Engine.Gear : sync.Gear;
         public EngineState Motor => Simulating ? motor : sync.Motor;
 
         /// The engine skips a beat right now: almost no fuel left, or badly damaged. Everyone reads this from the
@@ -140,6 +151,20 @@ namespace Yol
         public float RearSlide => Vector3.Dot(Velocity, transform.right) + Vector3.Dot(Spin, transform.up) * wheelRestPos[2].z;
         public Vector3 Spin => body.isKinematic ? sync.Spin : body.angularVelocity;
         public float SteeringWheelAngle { get; private set; }
+        /// Degrees the steering wheel turns to each side, at speed and while parking. No more than arms can follow without
+        /// blocking the view, for the hands never let go of it.
+        const float WheelTurnFast = 28, WheelTurn = 46;
+        float smoothSteer;
+        /// 0 the driver's right hand is on the steering wheel, 1 on the gear knob.
+        public float ShiftHand { get; private set; }
+        /// Degrees the gear lever is away from its rest, forward is positive.
+        public float LeverAngle { get; private set; }
+        const float ReachKnob = .2f, MoveLever = .2f, LeaveKnob = .26f, LeverSwing = 11; // seconds, degrees
+        int shownGear;
+        float stroke = 1; // of the lever, from one side to the other
+        int leverSide = -1;
+        float gasFor;
+        bool slowed;
 
         float Throttle { get; set; }
         float Brake { get; set; }
@@ -224,6 +249,7 @@ namespace Yol
             Cargo = GetComponent<CarCargo>();
             Trade = GetComponent<Trade>();
             keyRest = Key.localRotation;
+            leverRest = GearLever.localRotation;
             Spots = GetComponentsInChildren<Interactable>(true);
             hatchRest = Hatch.localRotation;
             gateRest = Gate.localRotation;
@@ -244,6 +270,8 @@ namespace Yol
             }
             steeringRest = SteeringWheel.localRotation;
             needleRest = Needle.localRotation;
+            rpmRest = NeedleRpm.localRotation;
+            fuelRest = NeedleFuel.localRotation;
         }
 
         public override void OnNetworkSpawn()
@@ -511,15 +539,15 @@ namespace Yol
             gatePose = Mathf.MoveTowards(gatePose, IsSpawned && GateOpen ? 1 : 0, dt * 1.7f);
             Gate.localRotation = Quaternion.Euler(-gatePose * gatePose * GateAngle, 0, 0) * gateRest; // falls open
 
-            float smoothSteer = Mathf.Lerp(SteeringWheelAngle, ctl.x * 110, 1 - Mathf.Exp(-14 * dt));
-            SteeringWheelAngle = smoothSteer;
-            SteeringWheel.localRotation = Quaternion.AngleAxis(smoothSteer, SteeringAxis) * steeringRest;
+            float maxSteer = MaxSteer(speed);
+            smoothSteer = Mathf.Lerp(smoothSteer, ctl.x, 1 - Mathf.Exp(-14 * dt));
+            SteeringWheelAngle = Mathf.Clamp(smoothSteer, -1.1f, 1.1f) * Mathf.Lerp(WheelTurnFast, WheelTurn, Mathf.InverseLerp(SteerAngleFast, SteerAngleSlow, maxSteer));
+            SteeringWheel.localRotation = Quaternion.AngleAxis(SteeringWheelAngle, SteeringAxis) * steeringRest;
+            ShiftGear(dt);
             keyPose = Mathf.MoveTowards(keyPose, Motor == EngineState.Cranking ? 85 : Motor == EngineState.Running ? 50 : 0, dt * 260);
             Key.localRotation = Quaternion.Euler(keyPose, 0, 0) * keyRest;
-            float kmh = Mathf.Abs(speed) * 3.6f;
-            Needle.localRotation = Quaternion.Euler(0, 0, 135 - 270 * Mathf.Clamp01(kmh / 120)) * needleRest;
+            Dash(speed, dt);
 
-            float maxSteer = MaxSteer(speed);
             for (int i = 0; i < 4; i++)
             {
                 bool inAir = i == JackedWheel, on = !IsSpawned || Damage.Mounted(i);
@@ -536,10 +564,59 @@ namespace Yol
                 }
                 WheelMeshes[i].localPosition = Vector3.Lerp(WheelMeshes[i].localPosition,
                     wheelRestPos[i] + Vector3.up * (.3f - drop), 1 - Mathf.Exp(-30 * dt));
-                WheelMeshes[i].localRotation = Quaternion.Euler(0, i < 2 ? smoothSteer / 110 * maxSteer : 0, 0)
+                WheelMeshes[i].localRotation = Quaternion.Euler(0, i < 2 ? smoothSteer * maxSteer : 0, 0)
                     * Quaternion.Euler(spin[i], 0, 0) * wheelRest[i];
                 Hubs[i].transform.SetLocalPositionAndRotation(WheelMeshes[i].localPosition, WheelMeshes[i].localRotation);
             }
+        }
+
+        /// Highest numbers on the dials, km/h and revs per minute.
+        const float DialSpeed = 120, DialRpm = 6000;
+        /// Share of the tank from which on the fuel lamp shines.
+        public const float LowFuel = .15f;
+
+        void Dash(float speed, float dt)
+        {
+            Needle.localRotation = Quaternion.Euler(0, 0, 135 - 270 * Mathf.Clamp01(Mathf.Abs(speed) * 3.6f / DialSpeed)) * needleRest;
+            float road = Engine.RoadRevs(Gear, RoadRpm(Mathf.Abs(speed))), slip = Engine.Idle + 850; // below that the clutch slips
+            float revs = Motor == EngineState.Running ? Mathf.Lerp(Mathf.Min(Rpm, slip), road, Mathf.InverseLerp(slip * .7f, slip, road)) : Rpm;
+            DialRevs = Mathf.SmoothDamp(DialRevs, revs, ref dialRise, .15f, Mathf.Infinity, dt);
+            NeedleRpm.localRotation = Quaternion.Euler(0, 0, 135 - 270 * Mathf.Clamp01(DialRevs / DialRpm)) * rpmRest;
+            float full = IsSpawned ? Mathf.Clamp01(Fuel / Tank) : 0;
+            shownFuel = Mathf.Lerp(shownFuel, full, 1 - Mathf.Exp(-3 * dt));
+            NeedleFuel.localRotation = Quaternion.Euler(0, 0, 60 - 120 * shownFuel) * fuelRest;
+            // It blinks once the engine starts to cough.
+            Light(LampFuel, IsSpawned && full < LowFuel && (Fuel > LastLitres || Mathf.Repeat(Time.time, .8f) < .5f));
+            for (int i = 0; i < Seats; i++) Light(LampDoors[i], IsSpawned && IsDoorOpen(i));
+            Light(LampGate, IsSpawned && GateOpen);
+            Light(LampHatch, IsSpawned && TrunkOpen);
+        }
+
+        static void Light(GameObject lamp, bool on)
+        {
+            if (lamp.activeSelf != on) lamp.SetActive(on);
+        }
+
+        /// A gear change to look at: the hand goes to the knob, throws the lever to the other side, where it stays, and returns.
+        /// While the truck slows down it does so once, however many gears the box goes through.
+        void ShiftGear(float dt)
+        {
+            int gear = Gear;
+            // A dab at the gas, or the pedal still coming up, does not end the slowing down.
+            gasFor = Controls.y > .2f ? gasFor + dt : 0;
+            if (gasFor > .5f) slowed = false;
+            if (gear != shownGear)
+            {
+                bool down = gear > 0 && gear < shownGear;
+                if (shownGear != 0 && Motor == EngineState.Running && stroke >= 1 && !(down && slowed)) (stroke, leverSide) = (0, -leverSide);
+                slowed |= down;
+                shownGear = gear;
+            }
+            bool busy = stroke < 1;
+            if (busy && ShiftHand >= 1) stroke = Mathf.Min(1, stroke + dt / MoveLever);
+            ShiftHand = Mathf.MoveTowards(ShiftHand, busy ? 1 : 0, dt / (busy ? ReachKnob : LeaveKnob));
+            LeverAngle = Mathf.SmoothStep(-leverSide, leverSide, stroke) * LeverSwing;
+            GearLever.localRotation = Quaternion.Euler(LeverAngle, 0, 0) * leverRest;
         }
 
         // --- helpers -----------------------------------------------------------------------------

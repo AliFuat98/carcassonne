@@ -42,6 +42,11 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
+      name: Tulle
+    second: {fileID: 2100000, guid: 0ad03292aa52fd843992e1efe373a345, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
       name: Water
     second: {fileID: 2100000, guid: 80597ac706ea28c4eac2196de0f4a267, type: 2}
   materials:

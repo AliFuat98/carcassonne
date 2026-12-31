@@ -293,7 +293,7 @@ namespace Yol
             if (role is "repair" or "repairjoin") { yield return RepairTest(role == "repair"); Finish(); yield break; }
             if (role is "crash" or "crashjoin") { yield return CrashTest(role == "crash"); Finish(); yield break; }
             if (role.StartsWith("drive")) { yield return DriveTest(); Finish(); yield break; }
-            if (role.StartsWith("bed") || role.StartsWith("haul")) { yield return BedTest(); Finish(); yield break; }
+            if (role.StartsWith("bed") || role.StartsWith("haul") || role is "hands" or "porter") { yield return BedTest(); Finish(); yield break; }
             if (role == "goods") { yield return GoodsTest(); Finish(); yield break; }
             if (role is "rescue" or "rescuejoin") { yield return RescueTest(role == "rescue"); Finish(); yield break; }
             if (role == "steamroom") { yield return RealRoom(); Finish(); yield break; }
@@ -334,7 +334,7 @@ namespace Yol
             else
             {
                 Check(!Car.IsOwner, "passenger does not own the car");
-                yield return Until(() => Car.Motor == EngineState.Running && Car.Rpm > 700, 8, "engine runs here too");
+                yield return Until(() => Car.Motor == EngineState.Running && Car.Rpm > 470, 8, "engine runs here too");
                 yield return Until(() => Car.Velocity.magnitude > 4, 8, "car moving here too");
                 Check(Mathf.Abs(Car.Load.Extra - 3 * Car.Load.Person) < 12, $"four people weigh {Car.Load.Extra:0} kg more than one");
                 if (me == 1) Me.LookAt(Car.SeatAnchors[0].position + Vector3.up * .62f);
@@ -891,7 +891,7 @@ namespace Yol
             var ear = Camera.main.gameObject.AddComponent<Ear>();
             yield return new WaitForSeconds(2);
             float idle = Loudness();
-            Check(idle > .003f && Car.Rpm > 700 && Car.Rpm < 1000, $"engine idles at {Car.Rpm:0} rpm, loudness {idle:0.000}");
+            Check(idle > .003f && Car.Rpm > 470 && Car.Rpm < 670, $"engine idles at {Car.Rpm:0} rpm, loudness {idle:0.000}");
             yield return OnRoad();
             next.Move = Vector2.up;
             yield return new WaitForSeconds(.12f);
@@ -1377,12 +1377,12 @@ namespace Yol
             float peak = 0;
             for (float end = Time.time + 1.2f; Time.time < end;) { peak = Mathf.Max(peak, Car.Rpm); yield return null; }
             yield return new WaitForSeconds(1);
-            Check(peak > 1200 && Car.Rpm is > 750 and < 950, $"revs jump to {peak:0} and settle at {Car.Rpm:0}");
+            Check(peak > 800 && Car.Rpm is > 500 and < 640, $"revs jump to {peak:0} and settle at {Car.Rpm:0}");
             Check(Vector3.Distance(parked, Car.transform.position) < .06f, $"stays where it stands ({Vector3.Distance(parked, Car.transform.position) * 100:0.0} cm)");
             Log($"HANDLING idle loudness {Loudness():0.000}, tilt while cranking {tilt:0.00} deg");
             next.Engine = true;
             yield return new WaitForSeconds(1.5f);
-            Check(Car.Motor == EngineState.Off && Car.Rpm < 60, "the key stops it");
+            Check(Car.Motor == EngineState.Off && Car.Rpm < 40, "the key stops it");
 
             // stepping on the gas does the same
             yield return OnRoad();

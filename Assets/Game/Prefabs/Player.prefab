@@ -258,6 +258,11 @@ MonoBehaviour:
     Tilt: 0.28
     WiderView: 9
     Shake: 3.5
+  GhostFree: {fileID: 2100000, guid: 8baf3c2824dee6d4590aab88130bf10e, type: 2}
+  GhostTaken: {fileID: 2100000, guid: 5bb0a7935fd86274a954c893eb2eaad7, type: 2}
+  FrameFree: {fileID: 2100000, guid: 840972967532a4a45bf738b35baab896, type: 2}
+  FrameTaken: {fileID: 2100000, guid: b2819e4c91b9dd445b47ee2fccccd6a8, type: 2}
+  FrameMesh: {fileID: 10210, guid: 0000000000000000e000000000000000, type: 0}
 --- !u!114 &2784044577490612851
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5275,11 +5280,12 @@ MonoBehaviour:
   - {fileID: 2100000, guid: c25235ab2e4e9224fb3da8c636bbdc1d, type: 2}
   Tip: 7
   Shift: 0.035
-  ViewFollows: 0.08
+  ViewFollows: 8
   BellyStiffness: 210
   BellyDamping: 9
   BellyWeight: 1.5
   BellyMost: 0.035
+  Curl: {x: 30, y: 34}
   Carrying: 0
   CarryWidth: 0.2
   CarryDeep: 0

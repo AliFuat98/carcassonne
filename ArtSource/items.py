@@ -191,30 +191,32 @@ def eggs(bad=False):
     return ps
 
 
-FRIDGE = (.60, .56, 1.25)
+FRIDGE = (.74, .68, 1.65)
 
 
 def fridge(bad=False):
     X, Y, Z = FRIDGE
     ps = [box("b", (0, .025, .055 + (Z - .055) / 2), (X, Y - .05, Z - .055), "sage:2@paint", .055, 4)]
-    door = [box("d", (0, -Y / 2 + .025, .84), (X - .006, .055, Z - .87 + .44), "sage:3@paint", .026, 3),
-            box("h", (-.235, -Y / 2 - .030, .74), (.030, .030, .26), "stone@metal", .010, 2), box("h1", (-.235, -Y / 2 - .012, .84), (.022, .030, .022), "stone@metal"),
-            box("h2", (-.235, -Y / 2 - .012, .64), (.022, .030, .022), "stone@metal"),
-            box("badge", (.12, -Y / 2 - .008, 1.10), (.17, .014, .035), "gold@metal", .005, 1), box("line", (0, -Y / 2 - .005, .47), (X - .06, .008, .014), "stone@metal")]
-    low = [box("l", (0, -Y / 2 + .025, .25), (X - .006, .055, .33), "sage:3@paint", .024, 3), box("lh", (0, -Y / 2 - .012, .37), (.18, .024, .022), "stone@metal", .006, 1)]
+    LOW, HX = .56, -X / 2 + .075          # height of the gap between the two doors, and where the handle is
+    MID = (LOW + .014 + Z) / 2
+    door = [box("d", (0, -Y / 2 + .025, MID), (X - .006, .055, Z - LOW - .014), "sage:3@paint", .028, 3),
+            box("h", (HX, -Y / 2 - .034, .94), (.034, .034, .36), "stone@metal", .011, 2), box("h1", (HX, -Y / 2 - .012, 1.08), (.024, .034, .024), "stone@metal"),
+            box("h2", (HX, -Y / 2 - .012, .80), (.024, .034, .024), "stone@metal"),
+            box("badge", (.15, -Y / 2 - .008, Z - .17), (.21, .014, .042), "gold@metal", .005, 1), box("line", (0, -Y / 2 - .005, LOW + .035), (X - .06, .008, .014), "stone@metal")]
+    low = [box("l", (0, -Y / 2 + .025, (.075 + LOW) / 2), (X - .006, .055, LOW - .075), "sage:3@paint", .026, 3), box("lh", (0, -Y / 2 - .012, LOW - .06), (.22, .026, .024), "stone@metal", .006, 1)]
     if bad:  # door hangs open, dented and scratched
         for o in door:
             place(o, (-X / 2, Y / 2 - .03, 0))
             place(o, (0, 0, 0), (0, 0, 0))
             place(o, (X / 2, -Y / 2 + .03, 0), (4, 0, 24))
-        ps.append(box("in", (0, -Y / 2 + .045, .84), (X - .08, .012, .74), "ink@paint", .004, 1))
-        for x, z, a in ((.12, .30, 35), (-.10, .20, -20), (.20, .95, 60)):
+        ps.append(box("in", (0, -Y / 2 + .045, MID), (X - .08, .012, Z - LOW - .10), "ink@paint", .004, 1))
+        for x, z, a in ((.15, .38, 35), (-.12, .25, -20), (.24, 1.25, 60)):
             ps.append(box("scratch", (x, -Y / 2 - .004, z), (.14, .010, .012), "rust:-1@paint", rot=(0, a, 0)))
         for s in (-1, 1):
-            ps.append(blob("dent", (s * X / 2, .06, .72 - s * .2), (.010, .11, .14), "sage@paint", 2))
+            ps.append(blob("dent", (s * X / 2, .06, .95 - s * .25), (.010, .13, .17), "sage@paint", 2))
     ps += door + low
-    for x in (-.22, .22):
-        for y in (-.19, .21):
+    for x in (-X / 2 + .08, X / 2 - .08):
+        for y in (-Y / 2 + .09, Y / 2 - .07):
             ps.append(cyl("foot", (x, y, .030), .030, .060, "ink@rubber", seg=10))
     return ps
 
@@ -229,10 +231,25 @@ def strap(w, d, h):
     return ps
 
 
+def sling():
+    """The straps a porter carries a fridge with, over both shoulders. Its back (y = Y / 2) is against the porter's."""
+    X, Y, Z = FRIDGE
+    B, H, ps = Y / 2, .86, []             # H: as high as the shoulders
+    for s in (-1, 1):
+        x = s * .125
+        ps += [tube("over", [(x, B - .01, H - .03), (x, B + .06, H + .03), (x, B + .17, H + .03), (x * 1.06, B + .31, H - .05), (x * 1.16, B + .385, H - .17), (x * 1.40, B + .395, H - .28), (x * 1.85, B + .30, H - .36), (x * 2.15, B + .13, H - .42), (x * 2.0, B - .01, H - .44)], .017, "gold@fabric", 8),
+               box("buckle", (x * 1.10, B + .355, H - .11), (.056, .030, .045), "stone@metal", .006, 1, rot=(12, 0, 0))]
+    g, t = .006, .010                     # and twice around the fridge
+    for z in (H - .42, H):
+        ps += [box("front", (0, -Y / 2 - .006, z), (X + 2 * g, t, .050), "gold@fabric"), box("back", (0, Y / 2 + g, z), (X + 2 * g, t, .050), "gold@fabric")]
+        ps += [box("side", (s * (X / 2 + g), 0, z), (t, Y + 2 * g, .050), "gold@fabric") for s in (-1, 1)]
+    return ps
+
+
 KINDS = {"Canteen": canteen, "Apple": apple, "Can": can, "Sandwich": sandwich, "Paper": paper, "FirstAid": firstaid, "Bag": bag, "Jerrycan": jerrycan,
          "Wheel": spare, "Jack": lambda: jack(.12), "Tools": tools, "Melons": melons, "Eggs": eggs, "Fridge": fridge}
 MORE = {"MelonsBad": lambda: melons(True), "EggsBad": lambda: eggs(True), "FridgeBad": lambda: fridge(True),
-        "MelonsStrap": lambda: strap(.60, .46, .42), "EggsStrap": lambda: strap(.50, .50, .30), "FridgeStrap": lambda: strap(.60, .56, 1.25)}
+        "MelonsStrap": lambda: strap(.60, .46, .42), "EggsStrap": lambda: strap(.50, .50, .30), "FridgeStrap": lambda: strap(*FRIDGE), "FridgeSling": sling}
 obs = {}
 for n, f in KINDS.items():
     obs[n] = finish(join(n, f()), 42)
@@ -271,5 +288,6 @@ if p:
         obs[n].location = ((i % 6 - 2.5) * -.8, 20, 0)
     for n in ("Melons", "Eggs", "Fridge"):
         obs[n + "Strap"].location = obs[n].location
+    obs["FridgeSling"].location = (3, 20, 0)
     render_preview(p + "_goods", [((.6, 15.6, 2.3), (.4, 20, .45), 40)], (1500, 700))
     render_preview(p, [((0, -3.2, 1.1), (0, 0, .16), 28), ((0, 3.2, 1.1), (0, 0, .16), 28), ((-1.5, -1.6, .7), (-1.5, 0, .14), 42)], (1500, 480))

@@ -11,24 +11,27 @@ namespace Yol
     public class Engine
     {
         [Tooltip("Peak torque at the crankshaft, Nm")]
-        public float Torque = 168;
-        public float Idle = 850, Redline = 5000;
+        public float Torque = 252;
+        public float Idle = 570, Redline = 3350;
         public float[] Gears = { 3.4f, 2.0f, 1.35f, 1.0f };
-        public float ReverseGear = 3.4f, FinalDrive = 8.4f;
+        public float ReverseGear = 3.4f, FinalDrive = 5.6f;
         [Tooltip("No drive for this long while the gear changes")]
         public float ShiftSeconds = .3f;
         [Tooltip("Slowing torque with the foot off the gas, Nm at the crankshaft")]
-        public float Braking = 14;
+        public float Braking = 21;
 
         /// -1 reverse, 1 and up forward.
         public int Gear { get; private set; } = 1;
         public float Rpm { get; private set; }
 
         const float ShiftPause = .7f; // between two gear changes
-        const float StarterRpm = 230;
+        const float StarterRpm = 153;
         float sinceShift = 10, demand, flare;
 
         float Ratio(int gear) => (gear < 0 ? ReverseGear : Gears[gear - 1]) * FinalDrive;
+
+        /// Revs the road asks for in a gear, whatever the wheels do at the moment.
+        public float RoadRevs(int gear, float roadRpm) => gear == 0 ? 0 : roadRpm * Ratio(gear);
 
         /// Slowing torque on the driven axle.
         public float Drag(float throttle) => Braking * Ratio(Gear) * (1 - throttle);
@@ -64,8 +67,8 @@ namespace Yol
             {
                 float now = roadRpm * Ratio(Gear);
                 int to = Gear;
-                if (Gear < Gears.Length && now > Mathf.Lerp(2500, 4500, demand)) to++;
-                else if (Gear > 1 && now < Mathf.Lerp(1300, 2450, demand)) to--;
+                if (Gear < Gears.Length && now > Mathf.Lerp(1600, 2700, demand)) to++;
+                else if (Gear > 1 && now < Mathf.Lerp(850, 1450, demand)) to--;
                 if (to != Gear) { Gear = to; sinceShift = 0; }
             }
 
@@ -73,7 +76,7 @@ namespace Yol
             bool shifting = sinceShift < ShiftSeconds;
             // Below idle speed the clutch slips and lets the engine rev up a little.
             float wheels = (shifting ? roadRpm : wheelRpm) * ratio;
-            float target = running ? Mathf.Max(wheels, Idle + flare * 900 + (shifting ? 0 : throttle * 1100)) : state == EngineState.Cranking ? StarterRpm : 0;
+            float target = running ? Mathf.Max(wheels, Idle + flare * 600 + (shifting ? 0 : throttle * 730)) : state == EngineState.Cranking ? StarterRpm : 0;
             Rpm = Mathf.Lerp(Rpm, Mathf.Min(target, Redline * 1.06f), 1 - Mathf.Exp(-(running ? 14 : 3) * dt));
 
             if (!running || shifting) return 0;

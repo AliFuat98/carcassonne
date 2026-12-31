@@ -34,14 +34,22 @@ namespace Yol
         [Tooltip("Degrees the body tips over the foot it stands on, and metres it shifts there")]
         public float Tip = 7;
         public float Shift = .035f;
-        [Tooltip("Share of the sideways movement the player's own view follows")]
-        public float ViewFollows = .08f;
+        [Tooltip("How fast the player's own view follows the head on foot, per second. Slow leaves out the bobbing of every step")]
+        public float ViewFollows = 8;
         [Tooltip("The belly on its spring: stiffness, damping, metres per m/s2, furthest swing")]
         public float BellyStiffness = 210, BellyDamping = 9, BellyWeight = 1.5f, BellyMost = .035f;
 
         Bone hips, spine, belly, chest, neck, head;
         Vector3 bellyAt, bellySpeed, hipsBefore, hipsSpeed;
         readonly Limb[] arms = new Limb[2], legs = new Limb[2]; // 0 left, 1 right
+        readonly Bone[] fingers = new Bone[2], tips = new Bone[2];
+        readonly float[] closed = new float[2];
+        [Header("Hands")]
+        [Tooltip("Degrees the fingers close around something, at the knuckles and at their joints")]
+        public Vector2 Curl = new(30, 34);
+        Vector3 calmHead, calmerHead;
+        readonly Vector3[] calmShoulder = new Vector3[2];
+        bool calm;
         float phase, moveBlend, air, seatPose;
         Vector3 smoothVelocity;
         readonly Vector3[] footPos = new Vector3[2];
@@ -50,7 +58,8 @@ namespace Yol
         float reachTime = 1;
         int reachArm;
 
-        public enum Carry { Nothing, Small, Big }
+        /// Back: a fridge, on straps over the shoulders.
+        public enum Carry { Nothing, Small, Big, Back }
         /// Set by the player before every pose.
         public Carry Carrying;
         /// Half the width of the big thing in both hands.
@@ -60,7 +69,7 @@ namespace Yol
         Item braced;
         float bracePose;
         public bool Down;
-        float gripPose, bigPose, downPose, aimPitch, consumeTime = 1;
+        float gripPose, bigPose, backPose, downPose, aimPitch, consumeTime = 1;
         const float ConsumeSeconds = 1.3f;
         readonly Vector3[] handPos = new Vector3[2], handFinger = new Vector3[2], handPalm = new Vector3[2];
 
@@ -77,6 +86,8 @@ namespace Yol
                 string s = i == 0 ? "_L" : "_R";
                 arms[i] = MakeLimb(Get("UpperArm" + s), Get("LowerArm" + s), Get("Hand" + s), Vector3.back);
                 legs[i] = MakeLimb(Get("Thigh" + s), Get("Shin" + s), Get("Foot" + s), Vector3.forward);
+                fingers[i] = Get("Fingers" + s);
+                tips[i] = Get("Tips" + s);
                 Vector3 d = arms[i].BindLower;
                 arms[i].BindFinger = d;
                 arms[i].BindPalm = i == 0 ? new Vector3(-d.y, d.x, 0) : new Vector3(d.y, -d.x, 0);
@@ -158,6 +169,14 @@ namespace Yol
             rotation = transform.rotation;
         }
 
+        /// Pose of something as tall as its owner: upright on the back, its own back against theirs.
+        public void BackPose(ItemInfo item, out Vector3 position, out Quaternion rotation)
+        {
+            Quaternion q = chest.T.rotation * Quaternion.Inverse(chest.Rot);
+            position = chest.T.position + q * new Vector3(0, .42f - chest.Pos.y, -.185f - item.Size.z / 2);
+            rotation = q * Quaternion.Euler(0, 180, 0);
+        }
+
         /// A bag sits on the back, or between the feet of a passenger.
         public void BagPose(bool seated, out Vector3 position, out Quaternion rotation)
         {
@@ -175,11 +194,8 @@ namespace Yol
         /// down so the view clears the chest.
         public Vector3 Eye(float yaw, float pitch)
         {
-            Vector3 pivot = head.T.position;
-            // Your own waddle would make you seasick, so the view only follows a little of it.
-            Vector3 local = transform.InverseTransformPoint(pivot);
-            local.x *= Mathf.Lerp(ViewFollows * Options.Motion, 1, seatPose);
-            pivot = transform.TransformPoint(local);
+            // Your own waddle would make you seasick, so on foot the view glides along behind it.
+            Vector3 pivot = transform.TransformPoint(Vector3.Lerp(calmerHead, transform.InverseTransformPoint(head.T.position), Mathf.Max(seatPose, downPose)));
             Quaternion look = transform.rotation * Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(pitch * .75f, 0, 0);
             // Beside a car window the eyes turn on the spot, so the glass and the pillar keep their distance.
             Vector3 eye = EyeFromHead;
@@ -195,6 +211,8 @@ namespace Yol
             consumeTime = Mathf.Min(1, consumeTime + dt / ConsumeSeconds);
             gripPose = Mathf.MoveTowards(gripPose, Carrying == Carry.Small && !Down && (seat != 0 || Consuming) ? 1 : 0, dt * 5);
             bigPose = Mathf.MoveTowards(bigPose, Carrying == Carry.Big && !Down ? 1 : 0, dt * 5);
+            backPose = Mathf.MoveTowards(backPose, Carrying == Carry.Back && !Down ? 1 : 0, dt * 3);
+            float loaded = Mathf.SmoothStep(0, 1, backPose);
             bracePose = Mathf.MoveTowards(bracePose, bracing && !Down ? 1 : 0, dt * 5);
             // Fainting: fall on the back, or slump in the seat.
             downPose = Mathf.MoveTowards(downPose, Down ? 1 : 0, dt * 1.8f);
@@ -218,10 +236,10 @@ namespace Yol
             // The left foot carries the body in the first half of the cycle: lean over it, then over the right one.
             float sway = Mathf.Sin(phase * 2 * Mathf.PI) * moveBlend * (1 - seatPose);
             float breathe = Mathf.Sin(Time.time * 1.7f) * .8f;
-            float drop = (.02f + amp * .17f * moveBlend) * (1 - seatPose) + .02f * air + .06f * bracePose;
+            float drop = (.02f + amp * .17f * moveBlend) * (1 - seatPose) + .02f * air + .06f * bracePose + .05f * loaded;
             float run = Mathf.InverseLerp(2.8f, 5.2f, speed);
             float twist = Mathf.Sin(phase * 2 * Mathf.PI) * 7 * moveBlend;
-            float lean = run * 7 - 2 * moveBlend * (1 - run) + 11 * bracePose; // walks behind the belly
+            float lean = run * 7 - 2 * moveBlend * (1 - run) + 11 * bracePose + 13 * loaded; // walks behind the belly
             Quaternion tip = Quaternion.Euler(0, 0, sway * Tip * (1 - seatPose));
             Quaternion qHips = tip * Quaternion.Euler(Mathf.Lerp(lean * .5f, -4, seatPose), -twist * .6f, 0);
             Quaternion qSpine = tip * Quaternion.Euler(Mathf.Lerp(lean, -6, seatPose) + 10 * slump, 0, 0);
@@ -232,12 +250,25 @@ namespace Yol
             Set(hips, qHips); Set(spine, qSpine); Set(chest, qChest);
             Set(neck, Quaternion.Slerp(qChest, qHead, .5f)); Set(head, qHead);
             SwingBelly(dt, qSpine);
+            Calm(dt);
 
             for (int i = 0; i < 2; i++)
             {
                 PoseLeg(i, dt, amp, car, seat);
                 PoseArm(i, dt, amp, car, seat);
             }
+        }
+
+        /// Where the head and the shoulders are without the steps: the view and what is held up in it go by these.
+        void Calm(float dt)
+        {
+            float k = calm ? 1 - Mathf.Exp(-ViewFollows * dt) : 1;
+            calm = true;
+            Vector3 at = transform.InverseTransformPoint(head.T.position);
+            at.x = Mathf.Lerp(0, at.x, downPose); // from side to side it does not follow at all
+            calmHead = Vector3.Lerp(calmHead, at, k);
+            calmerHead = Vector3.Lerp(calmerHead, calmHead, k); // twice, so nothing of a step is left
+            for (int i = 0; i < 2; i++) calmShoulder[i] = Vector3.Lerp(calmShoulder[i], transform.InverseTransformPoint(arms[i].Upper.T.position), k);
         }
 
         /// The belly is a weight on a spring that lags behind the hips: on steps, landings and bumpy roads.
@@ -319,11 +350,17 @@ namespace Yol
             Vector3 finger = Vector3.Slerp(new Vector3(side * .30f, -1, .22f + swing * .3f).normalized, new Vector3(-side * .25f, .35f, 1).normalized, run);
             Vector3 palm = new Vector3(-side, 0, -.1f);
             Vector3 pole = new Vector3(side * .35f, -.2f, -1);
+            float fist = 0;
 
             if (seatPose > 0 && car)
             {
                 Vector3 sp, sf, sn, spole = new Vector3(side * .75f, -1, -.15f);
-                if (seat == 0) WheelGrip(car, side, out sp, out sf, out sn);
+                if (seat == 0)
+                {
+                    WheelGrip(car, side, out sp, out sf, out sn);
+                    if (i == 1 && !Down) ShiftGrip(car, ref sp, ref sf, ref sn);
+                    fist = Down ? 0 : seatPose;
+                }
                 else
                 {
                     sp = hips.Pos + new Vector3(side * .16f, .235f, .27f);
@@ -343,7 +380,7 @@ namespace Yol
                 Quaternion aim = Quaternion.Euler(Mathf.Clamp(aimPitch, -45, 45) * .55f, 0, 0);
                 // Looking down, the arm sinks so it does not cover what is on the ground.
                 float low = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(8, 50, aimPitch));
-                Vector3 held = shoulder + aim * new Vector3(.02f, Mathf.Lerp(.015f, -.20f, low), Mathf.Lerp(.42f, .37f, low));
+                Vector3 held = calmShoulder[i] + aim * new Vector3(.02f, Mathf.Lerp(.015f, -.20f, low), Mathf.Lerp(.42f, .37f, low));
                 Vector3 mouth = transform.InverseTransformPoint(head.T.position) + new Vector3(.075f, -.06f, .20f);
                 hand = Vector3.Lerp(hand, Vector3.Lerp(held, mouth, Sip), g);
                 finger = Vector3.Slerp(finger, Vector3.Slerp(aim * new Vector3(-.22f, .12f, 1).normalized, new Vector3(-.5f, .35f, .55f).normalized, Sip), g);
@@ -361,6 +398,20 @@ namespace Yol
                 finger = Vector3.Slerp(finger, new Vector3(-side * .1f, -.15f, 1).normalized, g);
                 palm = Vector3.Slerp(palm, new Vector3(-side, 0, .1f).normalized, g);
                 pole = Vector3.Slerp(pole, new Vector3(side * .7f, -.6f, -.6f), g);
+            }
+
+            if (backPose > 0)
+            {
+                // Both hands on the straps in front of the chest.
+                float g = Mathf.SmoothStep(0, 1, backPose);
+                Quaternion q = Quaternion.Inverse(transform.rotation) * chest.T.rotation * Quaternion.Inverse(chest.Rot);
+                Vector3 strap = transform.InverseTransformPoint(chest.T.position) + q * new Vector3(side * .150f, .055f, .225f);
+                Vector3 across = q * new Vector3(-side, .30f, .10f).normalized, chestward = q * new Vector3(-side * .1f, 0, -1).normalized;
+                hand = Vector3.Lerp(hand, strap - across * .085f - chestward * .036f, g);
+                finger = Vector3.Slerp(finger, across, g);
+                palm = Vector3.Slerp(palm, chestward, g);
+                pole = Vector3.Slerp(pole, new Vector3(side * .8f, -1, -.1f), g);
+                fist = Mathf.Max(fist, g);
             }
 
             if (bracePose > 0 && braced && braced.Info.Goods)
@@ -386,12 +437,17 @@ namespace Yol
                 finger = Vector3.Slerp(finger, d, w);
                 palm = Vector3.Slerp(palm, Vector3.Cross(d, Vector3.up) * side * -1, w);
                 pole = Vector3.Slerp(pole, new Vector3(side * .6f, -1, -.3f), w);
+                fist = Mathf.Lerp(fist, .4f, w);
             }
 
             (handPos[i], handFinger[i], handPalm[i]) = (hand, finger.normalized, palm.normalized);
             Quaternion hr = Quaternion.LookRotation(finger, palm) * Quaternion.Inverse(Quaternion.LookRotation(arms[i].BindFinger, arms[i].BindPalm));
             Solve(arms[i], hand, pole, hr, true);
             arms[i].End.T.rotation = transform.rotation * hr * arms[i].End.Rot;
+            closed[i] = Mathf.Lerp(closed[i], fist, 1 - Mathf.Exp(-22 * dt));
+            Vector3 hinge = Vector3.Cross(arms[i].BindFinger, arms[i].BindPalm);
+            Set(fingers[i], hr * Quaternion.AngleAxis(Curl.x * closed[i], hinge));
+            Set(tips[i], hr * Quaternion.AngleAxis((Curl.x + Curl.y) * closed[i], hinge));
         }
 
         void WheelGrip(Car car, float side, out Vector3 pos, out Vector3 finger, out Vector3 palm)
@@ -401,13 +457,30 @@ namespace Yol
             Vector3 up = Vector3.ProjectOnPlane(Vector3.up, axis).normalized;
             Vector3 right = Vector3.Cross(axis, up);
             if (right.x < 0) right = -right;
-            // Hands turn with the rim up to a comfortable angle, then let it slide through.
-            float a = (side > 0 ? 12 : 168) - Mathf.Clamp(car.SteeringWheelAngle, -62, 62);
+            // Both hands keep their place on the rim and turn with it all the way.
+            float a = (side > 0 ? 4 : 176) - car.SteeringWheelAngle;
             Vector3 radial = right * Mathf.Cos(a * Mathf.Deg2Rad) + up * Mathf.Sin(a * Mathf.Deg2Rad);
             Vector3 centre = transform.InverseTransformPoint(car.SteeringWheel.position);
             finger = (-axis * .92f - radial * .25f).normalized;
             palm = Vector3.ProjectOnPlane(-radial, finger).normalized;
-            pos = centre + radial * (.178f + .032f) - finger * .088f;
+            pos = centre + radial * RimRadius - finger * .088f - palm * .040f; // the rim lies in the crook of the fingers
+        }
+
+        /// Radius of the steering wheel in ArtSource/truck.py.
+        const float RimRadius = .212f;
+
+        /// The right hand leaves the rim for the gear knob and goes along with it.
+        void ShiftGrip(Car car, ref Vector3 pos, ref Vector3 finger, ref Vector3 palm)
+        {
+            if (car.ShiftHand <= 0) return;
+            float w = Mathf.SmoothStep(0, 1, car.ShiftHand);
+            Quaternion toRoot = Quaternion.Inverse(transform.rotation) * car.transform.rotation;
+            Vector3 f = toRoot * new Vector3(.12f, -.42f, 1).normalized, p = Vector3.ProjectOnPlane(toRoot * new Vector3(-.25f, -1, 0), f).normalized;
+            Vector3 knob = transform.InverseTransformPoint(car.GearKnob.position) - f * .078f - p * .050f;
+            // In a small arc over the rim, not through it.
+            pos = Vector3.Lerp(pos, knob, w) + toRoot * new Vector3(0, .035f, -.05f) * Mathf.Sin(w * Mathf.PI);
+            finger = Vector3.Slerp(finger, f, w).normalized;
+            palm = Vector3.Slerp(palm, p, w).normalized;
         }
 
         void Set(Bone b, Quaternion delta) => b.T.rotation = transform.rotation * delta * b.Rot;

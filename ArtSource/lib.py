@@ -76,7 +76,8 @@ def srgb_lin(c):
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
-SPECIAL = {"!Glass": ("sage", 2), "!Accent": ("terra", 0), "!Glow": ("cream", 3), "!Tail": ("wine", -2)}
+SPECIAL = {"!Glass": ("sage", 2), "!Accent": ("terra", 0), "!Glow": ("cream", 3), "!Tail": ("wine", -2), "!Lamp": ("rust", -1), "!LampFuel": ("rust", 0), "!Tulle": ("cream", 3)}
+CLEAR = {"!Glass": "Glass", "!Tulle": "Tulle"}  # see-through things have a material of their own
 
 
 def mat(key):
@@ -91,9 +92,9 @@ def mat(key):
     b = m.node_tree.nodes["Principled BSDF"]
     b.inputs["Base Color"].default_value = col
     b.inputs["Roughness"].default_value = 0.75
-    if key == "!Glass":
-        b.inputs["Alpha"].default_value = 0.25
-        m.diffuse_color = (*col[:3], 0.25)
+    if key in CLEAR:
+        b.inputs["Alpha"].default_value = a = .25 if key == "!Glass" else .5
+        m.diffuse_color = (*col[:3], a)
         m.surface_render_method = "BLENDED"
     return m
 
@@ -566,7 +567,7 @@ def dress(ob):
             f = np.interp(np.clip(tone + light[w], -3, 4), np.arange(-3, 5), TONES)[:, None]
             c = hex_rgb(PALETTE[NAMES.index(name)][1])
             rgba[w, :3] = c + (np.where(f < 0, DARK, LIGHT) - c) * np.abs(f)
-        rgba[w, 3] = surf + 16 * (base == "!Accent") + 32 * (base in ("!Glow", "!Tail"))
+        rgba[w, 3] = surf + 16 * (base == "!Accent") + 32 * (base in ("!Glow", "!Tail", "!Lamp", "!LampFuel"))
         shift = part[vi[w]] * .37  # neighbours do not show the same spot
         uv[w] = np.column_stack([u[w] / TILE[SURFACES[surf]] + shift, v[w] / TILE[SURFACES[surf]] + shift * 1.7])
 
@@ -580,10 +581,10 @@ def dress(ob):
 
     out = []
     for *_, base in info:
-        target = "Glass" if base == "!Glass" else "Palette"
+        target = CLEAR.get(base, "Palette")
         if target not in out:
             out.append(target)
-    index = np.array([out.index("Glass" if i[3] == "!Glass" else "Palette") for i in info], np.int32)[slot_]
+    index = np.array([out.index(CLEAR.get(i[3], "Palette")) for i in info], np.int32)[slot_]
     me.materials.clear()
     for t in out:
         me.materials.append(final_mat(t))
@@ -613,8 +614,8 @@ def final_mat(name):
     m = bpy.data.materials.get(name)
     if m:
         return m
-    if name == "Glass":
-        m = mat("!Glass").copy()
+    if name in CLEAR.values():
+        m = mat("!" + name).copy()
         m.name = name
         return m
     # Blender only shows the painted colours, with a stand-in for the player's

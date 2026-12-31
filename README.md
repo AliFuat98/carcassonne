@@ -45,17 +45,20 @@ Binmek: kapıya E, koltuğa E, kapıya tekrar E. İnmek: kapıya E, açık boşl
 | Tuş | Kasada |
 |---|---|
 | E basılı | baktığın yükü tut; tutarken fareyle kaymanın tersine it |
-| Sol tık | yükü kaldır, sonra E ile başka yere koy |
+| Sol tık | yükü kaldır |
+| Fare, R, E | elinde yük varken: yerini seç, çevir (fare tekerleği ya da gamepad'de LB RB de olur), koy |
 | F | kayışla bağla, gevşeyen kayışı sık, çöz |
 | E (arkada) | aşağı bakınca kapağı aç kapat, dışarı bakınca in |
 
 ## Yük taşımak
 
-1. Köydeki karpuzu ve yumurtayı ya da benzinlikteki buzdolabını al, kamyonun arkasına götür. Kasa kapağı açıkken **Kasaya yükle**.
+1. Köydeki karpuzu ve yumurtayı ya da benzinlikteki buzdolabını al, kamyonun arkasına götür. Kapağı aç, malın duracağı yere bak, **Kasaya yükle**.
 2. Öteki yere sür. Köy ile benzinlik arasındaki kısa yol kayalarla kapalı, uzun yoldan gidilir.
 3. Malı teslim masasına götür. Para, malın ne kadar sağlam geldiğine göre ortak kasaya girer.
 
 - **Yük** frende, virajda ve çukurda kayar. Buzdolabı devrilir. Kapak açıksa mallar yola düşer; durup geri alabilirsin.
+- **Yer seçmek:** saydam önizleme malın tam nereye konacağını gösterir. Yer doluysa kırmızı olur. Başka mala değdirirsen bitişik durur. Mallar üst üste konmaz. Yerden kasanın yarısına kadar uzanılır, daha önü için kasaya çık.
+- **Buzdolabı** kucağa sığmaz, kayışlarla sırtta taşınır. Kabine onunla binilmez.
 - **Tutmak:** ortadaki halkada top kenara kaçar, fareyle geri it. Top halkadan çıkarsa yük elinden kayar. Aynı yükü iki kişi tutarsa kolaylaşır.
 - **Kayış:** üç tane var. Kamyon dururken bağlanır, sert sürüşte gevşer, yolda sıkılabilir. Az kişiyle oynarken işe yarar.
 - Malların ağırlığı, kayması ve dayanıklılığı `Items.cs`, kasanın davranışı `CarCargo.cs`, tutma hissi `BedRider.cs` içindedir.
@@ -66,15 +69,17 @@ Binmek: kapıya E, koltuğa E, kapıya tekrar E. İnmek: kapıya E, açık boşl
 - **Arkadan itiş:** virajda gaza yüklenince arka açılır. Direksiyon kaymaya kendiliğinden biraz karşılık verir, gazı bırakmak arabayı toplar. Bu yardım 65 km/sa üstünde azalır.
 - **Yol:** düz bölümlerin arasında çukurlar, tümsekler ve çamurlu su birikintileri vardır.
 - **Çarpma:** herkes duyar ve sarsılır. Sert çarpmada yolcuların elindeki eşya fırlar.
-- **Vites** otomatiktir: 4 ileri, 1 geri. Gaz ve fren tuşa basınca kademeli artar.
+- **Vites** otomatiktir: 4 ileri, 1 geri. Motor 3.000 devre yaklaşınca vites büyür. Her değişimde şoförün eli vites kolunu öbür yana atar, kol orada kalır; yavaşlarken vites ne kadar düşerse düşsün bunu bir kez yapar. Gaz ve fren tuşa basınca kademeli artar.
 - **Marş:** F'ye bas ya da gaza bas. Motor yaklaşık 1 saniyede çalışır, hasarlıysa daha geç. Sert çarpmada stop eder, şoför inince kapanır.
+- **Gösterge paneli** direksiyonun arkasındadır, ekranda ayrıca hız yazmaz. Soldaki kadran devri (×1000), sağdaki hızı, üstteki küçük kadran benzini gösterir; depo %15'in altına inince pompa işareti yanar. Direksiyondayken çanta ekranda görünmez. Ortadaki küçük kamyon resminde açık kalan kapı, kasa kapağı ve alet dolabı kırmızı yanar.
+- **Kabin süsleri** (tespih, koku, tül, kafası sallanan köpek) kamyonun hareketine göre sallanır. Ayarları `GameBuilder.cs` içinde `Decor` bölümündedir.
 - **Son 1,5 litrede** motor öksürür ve tekler, benzin bitince durur.
-- **Ağırlık:** yolcular (85 kg), bagaj ve benzin arabayı ağırlaştırır. Dolu araba yavaş hızlanır, geç durur, virajda daha çok yatar ve daha az döner. 150 kg üstü yük göstergede yazar.
+- **Ağırlık:** yolcular (85 kg), bagaj ve benzin arabayı ağırlaştırır. Dolu araba yavaş hızlanır, geç durur, virajda daha çok yatar ve daha az döner. 150 kg üstü yük ekranın sağ altında yazar.
 
 ## Hasar ve tamir
 
 - **Çarpma** motoru zayıflatır, direksiyonu bir yana çektirir, kaportayı ezer. Yarının altına düşen motor duman çıkarır ve tekler. Harap motor bile çalışır, yalnızca çok yavaştır.
-- **Lastikler** çukura hızlı girince ve yakın çarpmalarda yıpranır, sonunda patlar. Patlak lastik arabayı yavaşlatır ve o yana çeker. Hız göstergesinin üstünde neyin bozuk olduğu yazar.
+- **Lastikler** çukura hızlı girince ve yakın çarpmalarda yıpranır, sonunda patlar. Patlak lastik arabayı yavaşlatır ve o yana çeker. Neyin bozuk olduğu ekranın sağ altında yazar.
 - **Teker değiştirmek:** arabayı durdur, alet dolabından krikoyu al, tekerin başında E'yi basılı tut. Sonra tekeri sök, yere bırak, yedeği kabinin arkasından getir, tak ve krikoyu geri al. Araba krikodayken gitmez.
 - **Motoru onarmak:** cebinde tamir takımı varken kaputun önünde E'yi basılı tut. Takım 3 kez kullanılır; motoru, direksiyonu ve kaportayı birlikte düzeltir.
 - **Alet dolabı:** sağda, kasanın altında. E ile aç. 2 bidon ve 6 küçük eşya sığar. Elindekini koymak için boş yere, almak için eşyaya bak. Kapatmak için kapağa bak. Dolap açıkken sert çarparsan bir eşya düşer. İki yedek teker kabinin arkasında durur.
@@ -108,9 +113,10 @@ Modellerin rengi köşe renklerindedir; açık-koyu geçişi, kenar parlaması v
 | Dosya | Görevi |
 |---|---|
 | `Player.cs` | yürüme, bakış, E etkileşimi, koltuk |
-| `PlayerBody.cs` | vücut pozu: yürüyüş, oturma, eller direksiyonda, ayaklar pedalda |
+| `PlayerBody.cs` | vücut pozu: yürüyüş, oturma, eller direksiyonda ve viteste, sırtta yük, ayaklar pedalda |
 | `Car.cs` | kapılar, araba fiziği ve sürüş ayarları (Inspector'da "Feel", "Grip") |
 | `Engine.cs` | motor devri, tork ve otomatik vites |
+| `CabDecor.cs` | kabinde sallanan süsler |
 | `CarCargo.cs` | kasadaki yük: kayma, devrilme, düşme, kayışlar |
 | `BedRider.cs` | kasada yürümek, yükü tutmak, koymak, bağlamak |
 | `Trade.cs` | ortak para ve teslim |
@@ -167,6 +173,6 @@ Yolun çukurları, tümsekleri ve suları `ArtSource/world.py` içindeki "road s
 ## Test
 
 `Tools/unity.sh BuildTest`, ardından `Tools/playtest.sh <klasör>` (4 kişi) veya `Tools/playtest.sh <klasör> solo`.
-`drive` sürüşü ölçer: vites, tutunma, kayma, ses. `road` bozuk yolu, kamera hareketini ve iki kişiyle çarpmayı dener. `feel` marşı, dolu arabayı ve sanal bir gamepad'i dener. `car` koltuklardan görüşü, alet dolabını, teker değişimini ve motor tamirini dener. `bed` yüklemeyi, tutmayı, bağlamayı, üç hızda yükün halini ve başka bilgisayardaki birinin tutmasını dener. `goods` eşyaları, benzinliği ve yakıtı, `rescue` iki kişiyle bayılma ve yardımlaşmayı dener.
+`drive` sürüşü ölçer: vites, tutunma, kayma, ses. `road` bozuk yolu, kamera hareketini ve iki kişiyle çarpmayı dener. `feel` marşı, dolu arabayı ve sanal bir gamepad'i dener. `car` koltuklardan görüşü, alet dolabını, teker değişimini ve motor tamirini dener. `bed` yüklemeyi, tutmayı, bağlamayı, üç hızda yükün halini ve başka bilgisayardaki birinin tutmasını dener. `hands` bunun kısasıdır: şoförün elleri, vites, gösterge paneli, sallanan süsler, sırtta buzdolabı ve yer seçmek. `goods` eşyaları, benzinliği ve yakıtı, `rescue` iki kişiyle bayılma ve yardımlaşmayı dener.
 `walk` karakterin yürüyüşünü çeker ve görüşün ne kadar sallandığını ölçer. `bench` dört sabit görüntüde bir karenin maliyetini, `sweep` grafik ayarlarının tek tek etkisini ölçer; bu ikisini tek başına çalıştır.
 `steam` aynı 4 kişilik testi Steam soketleriyle yapar, `steamroom` gerçek bir Steam odası açıp kapatır (ikisi için Steam açık olmalı).

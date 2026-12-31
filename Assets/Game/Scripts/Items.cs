@@ -35,6 +35,10 @@ namespace Yol
         public float Safe, Fragile, Fall;
         /// How far in front of the belly it is carried.
         public float Deep;
+        /// Too big for the arms: carried on the back, like a porter does.
+        public bool OnBack;
+        /// Fits on nobody's lap in the cab.
+        public bool NoLap;
 
         public int Worth(float whole) => Mathf.RoundToInt(Price * Mathf.Pow(whole, 1.2f));
 
@@ -50,15 +54,15 @@ namespace Yol
             new() { Name = "İlk yardım çantası", Take = "İlk yardım çantasını al", Weight = 1.5f, Grip = .014f, GripHeight = .20f },
             new() { Name = "Sırt çantası", Take = "Çantayı sırtına al" },
             new() { Name = "Bidon", Take = "Bidonu al", Full = 20, Big = true, It = "bidonu", Unit = " L", Grip = .20f, GripHeight = .20f, Weight = 3, UnitWeight = .75f },
-            new() { Name = "Teker", Take = "Tekeri al", Full = 100, Big = true, It = "tekeri", Unit = "%", Grip = .43f, GripHeight = .56f, Weight = 24 },
+            new() { Name = "Teker", Take = "Tekeri al", Full = 100, Big = true, It = "tekeri", Unit = "%", Grip = .43f, GripHeight = .56f, Weight = 24, NoLap = true },
             new() { Name = "Kriko", Take = "Krikoyu al", Grip = .05f, GripHeight = .05f, Weight = 6 },
             new() { Name = "Tamir takımı", Take = "Tamir takımını al", Full = 3, Grip = .014f, GripHeight = .15f, Weight = 9 },
             new() { Name = "Karpuz kasası", Take = "Karpuz kasasını al", It = "karpuzları", Big = true, Price = 40, Weight = 45, Grip = .30f, GripHeight = .20f, Deep = .10f,
                 Size = new(.62f, .41f, .47f), Slides = 2.7f, Hold = 5, Safe = .5f, Fragile = .22f, Fall = .15f },
             new() { Name = "Yumurta kolisi", Take = "Yumurta kolisini al", It = "yumurtaları", Big = true, Price = 60, Weight = 14, Grip = .26f, GripHeight = .10f, Deep = .10f,
                 Size = new(.52f, .30f, .52f), Slides = 2.2f, Hold = 7.5f, Safe = .3f, Fragile = .45f, Fall = .4f },
-            new() { Name = "Buzdolabı", Take = "Buzdolabını al", It = "buzdolabını", Big = true, Price = 120, Weight = 70, Grip = .31f, GripHeight = .78f, Deep = .17f,
-                Size = new(.62f, 1.25f, .60f), Slides = 3.8f, Tips = 3.6f, Hold = 3.4f, Safe = .6f, Fragile = .15f, Fall = .25f },
+            new() { Name = "Buzdolabı", Take = "Buzdolabını sırtına al", It = "buzdolabını", Big = true, OnBack = true, NoLap = true, Price = 120, Weight = 70,
+                Size = new(.76f, 1.65f, .73f), Slides = 3.8f, Tips = 3.6f, Hold = 3.4f, Safe = .6f, Fragile = .15f, Fall = .25f },
         };
 
         public static ItemInfo Of(ItemKind kind) => all[(int)kind];

@@ -9,6 +9,8 @@ namespace Yol
     /// The bed of the truck: loading, holding, tying down, falling off, handing in.
     ///   bed: one player does every step by hand. bedride1-3: goods loose, held and tied down at three speeds.
     ///   bedtrip and bedtriptied: the whole way from the village to the petrol station.
+    ///   hands: the driver's grip on the wheel and on the gear lever, seen from close by.
+    ///   porter: a fridge on the back, and choosing where it goes.
     ///   haul and hauljoin: the host drives, a friend on another computer holds.
     public partial class AutoTest
     {
@@ -21,6 +23,8 @@ namespace Yol
             yield return Until(() => Me && Item.All.Count > 10, 15, "in the game");
             yield return new WaitForSeconds(1.2f);
             if (role == "bed") yield return BedSteps();
+            else if (role == "hands") yield return HandsTest();
+            else if (role == "porter") yield return PorterTest();
             else if (role.StartsWith("bedtrip")) yield return Trip(role == "bedtriptied");
             else if (role.StartsWith("bedride")) yield return BedSpeeds(new[] { 10f, 14f, 18f }[role[^1] - '1']);
             else yield return Haul(role == "haul");
@@ -188,8 +192,13 @@ namespace Yol
                     yield return From("b_carry_out_" + kind, b.position + b.forward * 1.9f + b.right * 1.2f + Vector3.up * 1.5f, b.position + Vector3.up * .9f);
                 }
                 yield return Go(Car.transform.TransformPoint(new Vector3(carried.Count * .7f - .7f, 0, -4.7f)));
-                yield return Use(() => Car.transform.TransformPoint(new Vector3(carried.Count * .5f - .5f, 1.9f, -3.7f)), "Kasaya yükle");
+                var goal = new Vector2(carried.Count * .7f - .7f, -2.2f - .4f * carried.Count);
+                yield return Until(() => { Me.LookAt(Floor(goal)); return Me.Prompt == "Kasaya yükle"; }, 3, "can load it");
+                if (carried.Count == 1) yield return Shot("b_load");
+                Me.LookAt(Floor(goal));
+                next.Interact = true;
                 yield return Until(() => it.InBed && Cargo.Has(it), 1, kind + " is on the bed");
+                Check(Vector2.Distance(it.Bed.At, goal) < .15f, $"it stands where I pointed ({it.Bed.At} for {goal})");
                 carried.Add(it);
             }
             Check(Cargo.Count == 3, $"three on the bed ({Cargo.Count})");
@@ -205,10 +214,7 @@ namespace Yol
             next.Use = true;
             yield return Until(() => Me.Inventory.Hands == one, 1, "lifted from the bed");
             yield return Tread(0, -1.2f);
-            Me.LookAt(Car.transform.TransformPoint(new Vector3(0, 1.4f, 0)));
-            yield return Until(() => Me.Prompt == "Buraya koy", 2, $"can put it down ({Me.Prompt})");
-            next.Interact = true;
-            yield return Until(() => one.InBed && one.Bed.At.y > -1.1f, 1, "put down in front of the feet");
+            yield return PutDown(one, new Vector2(.6f, -.5f), 1, "b_choose");
             yield return Until(() => { Me.LookAt(one.Trigger.bounds.center); return Me.Target && Me.Target.Item == one; }, 3, "sees it there");
             next.Engine = true;
             yield return Until(() => one.Bed.Strap > 90, 1, "tied down");
@@ -303,6 +309,291 @@ namespace Yol
             yield return Shot("b_paid");
         }
 
+        Vector3 Floor(Vector2 at) => Car.transform.TransformPoint(new Vector3(at.x, CarCargo.Floor, at.y));
+
+        /// On the bed, with goods in the hands: turns them, points at a place and lets go.
+        IEnumerator PutDown(Item it, Vector2 goal, int turns, string shot)
+        {
+            yield return Until(() => { Me.LookAt(Floor(goal)); return Me.Prompt == "Buraya koy"; }, 3, $"can put it down ({Me.Prompt})");
+            byte before = Me.PutTurn;
+            for (int i = 0; i < turns; i++) { next.Recover = true; yield return null; yield return null; }
+            Check(Me.PutTurn == ((before + turns) & 3), "turned it");
+            for (int i = 0; i < 12; i++) { Me.LookAt(Floor(goal)); yield return null; }
+            if (shot != null) yield return Shot(shot);
+            byte turn = Me.PutTurn;
+            next.Interact = true;
+            yield return Until(() => it.InBed, 1, "put down");
+            Check(Vector2.Distance(it.Bed.At, goal) < .12f && it.Bed.Turn == turn, $"exactly where I pointed ({it.Bed.At} for {goal})");
+        }
+
+        /// A fridge from the ground onto the back, onto the bed and down again.
+        IEnumerator PorterTest()
+        {
+            Car.ServerToggleGate();
+            yield return Go(Car.transform.TransformPoint(new Vector3(3, 0, -6.5f)));
+            var fridge = Item.ServerSpawn(Station.Instance.ItemPrefab, ItemKind.Fridge, Me.transform.position + Me.transform.forward * 1.3f, Me.transform.rotation);
+            yield return new WaitForSeconds(.4f);
+            yield return Use(() => fridge.Trigger.bounds.center, fridge.Info.Take);
+            yield return Until(() => Me.Inventory.Hands == fridge, 1, "fridge on the back");
+            yield return new WaitForSeconds(.9f);
+            Transform b = Me.transform;
+            Me.LookAt(b.position + b.forward * 6 + Vector3.up * 1.2f);
+            yield return Shot("p_view");
+            Me.LookAt(b.position + b.forward * .6f);
+            yield return null;
+            yield return Shot("p_view_down");
+            yield return From("p_front", b.position + b.forward * 2.3f + b.right * 1.3f + Vector3.up * 1.5f, b.position + Vector3.up * .95f);
+            yield return From("p_side", b.position + b.right * 3 + Vector3.up * 1.2f, b.position + Vector3.up * .95f);
+            yield return From("p_back", b.position - b.forward * 2.4f + b.right * 1.6f + Vector3.up * 1.7f, b.position + Vector3.up * .95f);
+            Me.LookAt(Camera.main.transform.position + b.right * 5);
+            next.Move = Vector2.up;
+            yield return new WaitForSeconds(.6f);
+            shotCamera = () => (b.position + b.right * 2.8f + b.forward + Vector3.up * 1.3f, b.position + Vector3.up * .95f);
+            Me.Body.SetOwnerView(false);
+            yield return Shot("p_walk");
+            shotCamera = null;
+            Me.Body.SetOwnerView(true);
+            next.Move = Vector2.zero;
+
+            // from the ground: first where it is free, then where nothing fits any more
+            yield return Go(Car.transform.TransformPoint(new Vector3(0, 0, -4.7f)));
+            var goal = new Vector2(-.5f, -2.6f);
+            yield return Until(() => { Me.LookAt(Floor(goal)); return Me.Prompt == "Kasaya yükle"; }, 3, "can load the fridge");
+            for (int i = 0; i < 12; i++) { Me.LookAt(Floor(goal)); yield return null; }
+            yield return Shot("p_load");
+            yield return Outside("p_load_out", new Vector3(3.2f, 3.0f, -6.4f), new Vector3(0, 1.4f, -3.2f));
+            next.Interact = true;
+            yield return Until(() => fridge.InBed, 1, "loaded");
+            Check(Vector2.Distance(fridge.Bed.At, goal) < .12f, $"where I pointed ({fridge.Bed.At} for {goal})");
+            var row = new[] { new Vector2(.55f, -2.0f), new Vector2(.55f, -2.8f), new Vector2(-.5f, -1.8f), new Vector2(.1f, -3.25f) }.Select(p => Cargo.DevLoad(ItemKind.Fridge, p)).ToArray();
+            yield return new WaitForSeconds(.5f);
+            var eggs = Item.ServerSpawn(Station.Instance.ItemPrefab, ItemKind.Fridge, Me.transform.position, Me.transform.rotation);
+            eggs.ServerPut(ItemWhere.Hands, Me.NetworkObjectId);
+            yield return Look(() => Floor(new Vector2(.1f, -3.3f)), "Burada yer yok", false);
+            for (int i = 0; i < 12; i++) yield return null;
+            yield return Shot("p_full");
+            yield return Outside("p_full_out", new Vector3(3.2f, 3.4f, -6.4f), new Vector3(0, 1.4f, -3.2f));
+            next.Interact = true;
+            yield return new WaitForSeconds(.4f);
+            Check(Me.Inventory.Hands == eggs, "nothing happens on a full bed");
+            foreach (var it in row) it.NetworkObject.Despawn();
+            eggs.NetworkObject.Despawn();
+
+            // up on the bed: lift it, move it flush into a corner, turned
+            yield return Climb(.5f);
+            yield return Tread(.5f, -1.2f);
+            yield return Until(() => { Me.LookAt(fridge.Trigger.bounds.center); return Me.Target && Me.Target.Item == fridge; }, 3, "sees the fridge");
+            next.Use = true;
+            yield return Until(() => Me.Inventory.Hands == fridge, 1, "lifted it from the bed");
+            yield return new WaitForSeconds(.8f);
+            yield return PutDown(fridge, new Vector2(-.35f, -.6f), 1, "p_bed");
+            yield return Outside("p_bed_out", new Vector3(3.2f, 3.4f, -4.4f), new Vector3(0, 1.6f, -1.2f));
+            var mate = Cargo.DevLoad(ItemKind.Eggs, new Vector2(.6f, -2.4f));
+            yield return new WaitForSeconds(.3f);
+            yield return Until(() => { Me.LookAt(mate.Trigger.bounds.center); return Me.Target && Me.Target.Item == mate; }, 3, "sees the eggs");
+            next.Use = true;
+            yield return Until(() => Me.Inventory.Hands == mate, 1, "lifted the eggs");
+            // at the foot of the fridge: they stand flush against it
+            yield return Until(() => { Me.LookAt(Car.transform.TransformPoint(new Vector3(-.2f, 1.5f, -.97f))); return Me.Prompt == "Buraya koy"; }, 3, "place beside the fridge");
+            for (int i = 0; i < 12; i++) yield return null;
+            yield return Shot("p_flush");
+            next.Interact = true;
+            yield return Until(() => mate.InBed, 1, "put down");
+            Vector2 room = mate.Bed.HalfOf(mate.Info) + fridge.Bed.HalfOf(fridge.Info), off = mate.Bed.At - fridge.Bed.At;
+            float gap = Mathf.Max(Mathf.Abs(off.x) - room.x, Mathf.Abs(off.y) - room.y);
+            Check(gap is > -.01f and < .02f, $"flush against the fridge (gap {gap * 100:0.0} cm)");
+        }
+
+        static Transform Bone(Player p, string name) => p.Body.GetComponentsInChildren<Transform>(true).First(t => t.name == name && !t.GetComponent<Renderer>());
+
+        IEnumerator HandsTest()
+        {
+            yield return GetIn(0, false);
+            yield return OnRoad();
+            next.Handbrake = true;
+            Transform wheel = Car.SteeringWheel;
+            var hands = new[] { Bone(Me, "Hand_L"), Bone(Me, "Hand_R") };
+            var at = new Vector3[2];
+            yield return new WaitForSeconds(.6f);
+            for (int i = 0; i < 2; i++) at[i] = wheel.InverseTransformPoint(hands[i].position);
+            float slip = 0, turned = 0;
+            foreach (float steer in new[] { 0f, -1f, 1f, -1f, .5f, 0f })
+            {
+                for (float end = Time.time + 1.1f; Time.time < end;)
+                {
+                    next.Move = new Vector2(steer, 0);
+                    next.Handbrake = true;
+                    yield return null;
+                    // measured after everybody has moved
+                    yield return new WaitForEndOfFrame();
+                    for (int i = 0; i < 2; i++) slip = Mathf.Max(slip, Vector3.Distance(wheel.InverseTransformPoint(hands[i].position), at[i]) * wheel.lossyScale.x);
+                    turned = Mathf.Max(turned, Mathf.Abs(Car.SteeringWheelAngle));
+                }
+                string n = steer < 0 ? "left" : steer > .9f ? "right" : steer > 0 ? "half" : "straight";
+                yield return LookSide(0, 18);
+                yield return Shot("g_" + n);
+                yield return Outside("g_" + n + "_out", new Vector3(.10f, 2.02f, .85f), new Vector3(-.40f, 1.55f, 1.0f));
+            }
+            Check(turned > 44, $"steering wheel turned {turned:0} degrees");
+            Check(slip < .012f, $"hands keep their place on the rim (off by {slip * 100:0.0} cm at most)");
+
+            // pulling away through the gears: at each change hand and lever go together
+            next.Handbrake = false;
+            int shifts = 0, gear = Car.Gear, frame = 0, photographed = 0;
+            string topAt = "";
+            float top = 0, rests = 99, forward = 0, back = 0, apart = 0, wheelHand = 0, dials = 0;
+            var decor = Car.GetComponent<CabDecor>();
+            var swung = new float[decor.Parts.Length];
+            bool was = false;
+            StartCoroutine(Lap(15, 17, (_, _) => { }));
+            var times = new System.Collections.Generic.List<float>();
+            for (float end = Time.time + 17; Time.time < end; frame++)
+            {
+                yield return new WaitForEndOfFrame();
+                if (Car.Gear != gear) { gear = Car.Gear; shifts++; times.Add(Time.time); }
+                dials = Mathf.Max(dials, DialsOff());
+                if (times.Count > 0 && Time.time - times[^1] > 1.2f) { Shake(0, Car.Rpm); Shake(1, Car.DialRevs); }
+                else shakes[0].n = shakes[1].n = 0;
+                for (int i = 0; i < swung.Length; i++) swung[i] = Mathf.Max(swung[i], decor.Parts[i].Angle.magnitude);
+                bool on = Car.ShiftHand >= 1;
+                if (Car.DialRevs > top) (top, topAt) = (Car.DialRevs, $"gear {Car.Gear}, {Car.ForwardSpeed * 3.6f:0} km/h, wheels {Car.RearSpeed * 3.6f:0}");
+                if (Car.ShiftHand <= 0) rests = Mathf.Min(rests, Mathf.Abs(Car.LeverAngle));
+                if (on)
+                {
+                    apart = Mathf.Max(apart, Mathf.Abs(Vector3.Distance(hands[1].position, Car.GearKnob.position) - .10f));
+                    (forward, back) = (Mathf.Max(forward, Car.LeverAngle), Mathf.Min(back, Car.LeverAngle));
+                    wheelHand = Mathf.Max(wheelHand, Vector3.Distance(wheel.InverseTransformPoint(hands[0].position), at[0]) * wheel.lossyScale.x);
+                    if (photographed == 0 && Car.LeverAngle > 8) { photographed++; yield return Shot("g_shift1"); yield return LookSide(26, 24); }
+                    else if (photographed == 1 && Car.LeverAngle < -8) { photographed++; yield return Shot("g_shift2"); }
+                    else if (photographed == 2 && Car.LeverAngle > 7) { photographed++; yield return Outside("g_shift_out", new Vector3(.45f, 2.15f, 1.15f), new Vector3(-.30f, 1.5f, .75f)); }
+                }
+                if (on && !was) moves++;
+                was = on;
+            }
+            Check(shifts >= 3 && moves == shifts, $"{shifts} gear changes, the hand moved the lever {moves} times");
+            Check(forward > 9 && back < -9, $"lever went forward {forward:0} and back {-back:0} degrees");
+            Check(rests > 10.5f, $"and stays where it was thrown ({rests:0.0} degrees at least)");
+            Log($"HANDLING revs jump by {shakes[0].most:0} rpm at most, the needle by {shakes[1].most:0} rpm ({shakes[1].most * 270 / 6000:0.0} degrees); average {shakes[0].sum / shakes[0].all:0} and {shakes[1].sum / shakes[1].all:0}");
+            Check(shakes[1].most * 270 / 6000 < 1.5f, "rev needle does not tremble with the truck");
+            Check(top is > 2500 and < 3200, $"changes gear just before 3 on the dial (at most {top:0} rpm in {topAt})");
+            Check(apart < .03f && wheelHand < .012f, $"right hand on the knob (off by {apart * 100:0.0} cm), left one on the rim ({wheelHand * 100:0.0} cm)");
+            Check(Car.ShiftHand < .01f || times.Count > 0 && Time.time - times[^1] < 1, "right hand is back on the wheel");
+            Check(swung.Min() > .8f, $"decor swings on the way ({string.Join(", ", decor.Parts.Select((p, i) => $"{p.Part.name} {swung[i]:0}°"))})");
+            Check(dials < 2.5f, $"needles show speed, revs and fuel (off by {dials:0.0} degrees at most)");
+
+            // one long braking from top gear: the box goes down through the gears, the hand goes over once
+            StartCoroutine(Lap(19, 25, (_, _) => { }));
+            yield return Until(() => Car.Gear == 4, 16, "in top gear");
+            yield return Until(() => Car.ShiftHand <= 0, 2, "hand back on the wheel");
+            yield return new WaitForSeconds(.8f);
+            lapStop = Time.time;
+            yield return null;
+            yield return null;
+            StartCoroutine(Lap(-3, 12, (_, _) => { }));
+            int before = moves, downs = 0;
+            string through = $"{Car.Gear}";
+            bool backing = false;
+            int braked = 0;
+            gear = Car.Gear;
+            was = false;
+            bool dashed = false;
+            Array.Clear(swung, 0, swung.Length);
+            for (float end = Time.time + 12; Time.time < end && !(backing && Car.ShiftHand <= 0 && Car.ForwardSpeed < -.5f);)
+            {
+                yield return new WaitForEndOfFrame();
+                if (Car.Gear != gear) through += $" {Car.Gear} ({Car.ForwardSpeed * 3.6f:0} km/h)";
+                if (Car.Gear < gear && Car.Gear > 0) downs++;
+                if (Car.Gear < 0 && !backing) { backing = true; braked = moves - before; next.Move = Vector2.down; }
+                gear = Car.Gear;
+                bool on = Car.ShiftHand >= 1;
+                if (on && !was) moves++;
+                was = on;
+                for (int i = 0; i < swung.Length; i++) swung[i] = Mathf.Max(swung[i], decor.Parts[i].Angle.magnitude);
+                if (!dashed && Car.ForwardSpeed < 9) { dashed = true; yield return Shot("g_brake"); }
+            }
+            lapStop = Time.time;
+            yield return null;
+            yield return null;
+            next.Move = Vector2.zero;
+            next.Handbrake = true;
+            Check(downs >= 2 && braked == 1, $"braking through {downs} gears moved the hand {braked} time(s): {through}");
+            Check(backing && moves - before == 2, $"and once more into reverse ({moves - before} in all)");
+            Log($"HANDLING decor while braking: {string.Join(", ", decor.Parts.Select((p, i) => $"{p.Part.name} {swung[i]:0}°"))}");
+
+            // the dash: lamps for all that stands open, and for the tank
+            var lamps = new[] { Car.LampDoors[0], Car.LampDoors[1], Car.LampGate, Car.LampHatch, Car.LampFuel };
+            Check(lamps.All(l => !l.activeSelf), "no lamp shines without a reason");
+            yield return LookSide(0, 27);
+            yield return Shot("g_dash");
+            float litres = Car.Fuel;
+            Car.ServerToggleDoor(0);
+            Car.ServerToggleDoor(1);
+            Car.ServerToggleGate();
+            Car.ServerToggleTrunk();
+            Car.DevFuel(6);
+            yield return new WaitForSeconds(1.6f);
+            Check(lamps.All(l => l.activeSelf), "lamps shine for doors, gate, locker and the low tank");
+            yield return Shot("g_dash_open");
+            Car.ServerToggleDoor(1);
+            Car.ServerToggleGate();
+            yield return new WaitForSeconds(.3f);
+            Check(lamps[0].activeSelf && !lamps[1].activeSelf && !lamps[2].activeSelf && lamps[3].activeSelf, "each lamp goes out by itself");
+            Car.ServerToggleDoor(0);
+            Car.ServerToggleTrunk();
+            Car.DevFuel(litres);
+            yield return Outside("g_beads", new Vector3(.16f, 2.36f, 1.05f), new Vector3(0, 2.20f, 1.39f));
+            foreach (var (name, yaw, down) in new[] { ("mirror", 24f, -16f), ("dog", 24f, 16f), ("front", 12f, 4f), ("side", -35f, 5f) })
+            {
+                yield return LookSide(yaw, down);
+                yield return Shot("g_cab_" + name);
+            }
+        }
+
+        int moves;
+
+        /// Back and forth of a value: how much it turns around, not how far it travels.
+        (float last, float peak, int way, int n, float most, float sum, int all)[] shakes = new (float, float, int, int, float, float, int)[2];
+
+        void Shake(int i, float v)
+        {
+            ref var s = ref shakes[i];
+            if (s.n++ == 0) (s.last, s.peak, s.way) = (v, v, 0);
+            int way = v > s.last ? 1 : v < s.last ? -1 : s.way;
+            if (way != s.way)
+            {
+                float jump = Mathf.Abs(s.last - s.peak);
+                if (s.n > 3 && s.way != 0) { s.most = Mathf.Max(s.most, Mathf.Min(jump, lastJump[i])); s.sum += jump; s.all++; lastJump[i] = jump; }
+                (s.peak, s.way) = (s.last, way);
+            }
+            s.last = v;
+        }
+
+        readonly float[] lastJump = new float[2];
+
+        /// How far the needles are from what they should show, in degrees.
+        float DialsOff()
+        {
+            static float Off(Transform needle, float angle) => Mathf.Abs(Mathf.DeltaAngle(needle.localEulerAngles.z, angle));
+            return Mathf.Max(Off(Car.Needle, 135 - 270 * Mathf.Abs(Car.ForwardSpeed) * 3.6f / 120), Mathf.Max(Off(Car.NeedleRpm, 135 - 270 * Car.DialRevs / 6000), Off(Car.NeedleFuel, 60 - 120 * Car.Fuel / Car.Tank)));
+        }
+
+        /// A friend's computer shows the driver changing gear too.
+        IEnumerator SeesShifts(float seconds)
+        {
+            int n = 0;
+            float lever = 0;
+            bool was = false;
+            for (float end = Time.time + seconds; Time.time < end;)
+            {
+                yield return null;
+                bool on = Car.ShiftHand >= 1;
+                if (on && !was) n++;
+                was = on;
+                lever = Mathf.Max(lever, Mathf.Abs(Car.LeverAngle));
+            }
+            Check(n > 0 && lever > 8, $"sees the driver change gear {n} times (gear {Car.Gear})");
+        }
+
         /// What the goods feel on this computer: a passenger's copy of the truck must not shake more than the driver's.
         IEnumerator Feel(float seconds)
         {
@@ -358,6 +649,7 @@ namespace Yol
             StartCoroutine(HoldOn(mine, () => Time.time > t0 + 18));
             yield return Until(() => Car.Velocity.magnitude > .5f, 10, "truck sets off here too");
             StartCoroutine(Feel(14));
+            StartCoroutine(SeesShifts(12));
             yield return new WaitForSeconds(4);
             StartCoroutine(Ride(8));
             yield return new WaitForSeconds(4);
@@ -373,9 +665,7 @@ namespace Yol
             yield return Shot("h_strap");
             next.Use = true;
             yield return Until(() => Me.Inventory.Hands == mine, 2, "and lifted it");
-            yield return Until(() => Me.Prompt == "Buraya koy", 2, "place for it");
-            next.Interact = true;
-            yield return Until(() => mine.InBed, 2, "and put it down again");
+            yield return PutDown(mine, new Vector2(.5f, -.9f), 0, null);
         }
     }
 }

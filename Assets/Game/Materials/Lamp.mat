@@ -1,0 +1,48 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Lamp
+  m_Shader: {fileID: 4800000, guid: 4e4934764c3a14440975650e9bb5e79f, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _Mask:
+        m_Texture: {fileID: 18700000, guid: ebac380379fe32a4eb7c7ae78ec9d9ed, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _NormalSheet:
+        m_Texture: {fileID: 18700000, guid: 540e4414337a69c4886d5f3b2ae96fd4, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _Cull: 2
+    - _Cutoff: 0.5
+    - _NormalScale: 1
+    - _Specular: 1
+    - _ToneScale: 1
+    m_Colors:
+    - _Accent: {r: 1, g: 1, b: 1, a: 1}
+    - _Detail: {r: 1, g: 1, b: 0, a: 0}
+    - _Glow: {r: 5, g: 1.9, b: 1, a: 1}
+    - _Rim: {r: 0.67968625, g: 0.60984474, b: 0.50315297, a: 0.8}
+    - _ShadowTint: {r: 1.0265701, g: 0.98405796, b: 1.0123993, a: 1.5027053}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

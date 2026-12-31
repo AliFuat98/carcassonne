@@ -16,9 +16,9 @@ namespace Yol
     {
         const float ListInterval = 1, HeavyLoad = 150;
 
-        VisualElement title, hud, pause, prompt, speedBox, crosshair, steamMenu, lanMenu, rumbleRow;
+        VisualElement title, hud, pause, prompt, bagBox, crosshair, steamMenu, lanMenu, rumbleRow;
         ScrollView rooms, friends;
-        Label noRooms, message, promptText, speed, hints, lan, count, key;
+        Label noRooms, message, promptText, hints, lan, count, key;
         TextField address;
         Button host, join, mode, resume;
         bool paused, inMenu;
@@ -32,9 +32,9 @@ namespace Yol
 
         class SlotView { public VisualElement Box, Icon; public Label Key, Amount; }
         readonly SlotView[] slots = new SlotView[Inventory.MaxSlots + 1]; // the last one shows both hands
-        VisualElement progress, progressFill, food, water, bladder, fuel, down;
+        VisualElement progress, progressFill, food, water, bladder, down;
         Label held, downText, toast, carState, money;
-        VisualElement balance, ball, driveOnly;
+        VisualElement balance, ball;
         Vignette vignette;
         static string note;
         static float noteUntil;
@@ -53,13 +53,13 @@ namespace Yol
             var root = GetComponent<UIDocument>().rootVisualElement;
             title = root.Q("title"); hud = root.Q("hud"); pause = root.Q("pause");
             prompt = root.Q("prompt"); key = root.Q<Label>("promptKey"); promptText = root.Q<Label>("promptText"); crosshair = root.Q("crosshair");
-            speedBox = root.Q("speedBox"); speed = root.Q<Label>("speed"); hints = root.Q<Label>("hints");
+            hints = root.Q<Label>("hints");
             message = root.Q<Label>("message"); lan = root.Q<Label>("lan"); count = root.Q<Label>("count");
             address = root.Q<TextField>("address"); host = root.Q<Button>("host"); join = root.Q<Button>("join");
             progress = root.Q("progress"); progressFill = root.Q("progressFill"); held = root.Q<Label>("held"); toast = root.Q<Label>("toast");
-            food = root.Q("food"); water = root.Q("water"); bladder = root.Q("bladder"); fuel = root.Q("fuel");
+            bagBox = root.Q("bag"); food = root.Q("food"); water = root.Q("water"); bladder = root.Q("bladder");
             carState = root.Q<Label>("carState");
-            money = root.Q<Label>("money"); balance = root.Q("balance"); ball = root.Q("ball"); driveOnly = root.Q("driveOnly");
+            money = root.Q<Label>("money"); balance = root.Q("balance"); ball = root.Q("ball");
             down = root.Q("down"); downText = root.Q<Label>("downText");
             if (Post) Post.profile.TryGet(out vignette); // a copy, so the asset stays untouched
             for (int i = 0; i < slots.Length; i++) slots[i] = MakeSlot(root.Q("slots"), i);
@@ -105,8 +105,10 @@ namespace Yol
             return v;
         }
 
-        void ShowBag(Inventory bag)
+        void ShowBag(Inventory bag, bool driving)
         {
+            Show(bagBox, !driving); // it would cover the dash
+            if (driving) return;
             var now = bag.Held;
             int count = bag.SlotCount;
             for (int i = 0; i < slots.Length; i++)
@@ -122,7 +124,7 @@ namespace Yol
             Show(held, now);
             if (!now) return;
             string empty = now.Info.Edible && now.Amount <= 0 ? " (boş)" : "";
-            held.text = now.Name + empty + (bag.UseText != null ? $"   {GameInput.Name("Sol tık", "B")} {bag.UseText}" : "") + $"   {GameInput.Name("G", "Aşağı ok")} at";
+            held.text = now.Name + empty + (bag.UseText != null ? $"   {GameInput.Name("Sol tık", "B")} {bag.UseText}" : "") + $"   {GameInput.Name("G", "Aşağı ok")} {(now.Info.Goods ? "bırak" : "at")}";
         }
 
         /// What E would do, or how to start the car while the driver looks at nothing in particular.
@@ -132,6 +134,7 @@ namespace Yol
             bool usable = p.PromptUsable;
             if (p.LiftText != null) text += $"   {GameInput.Name("Sol tık", "B")} {p.LiftText}";
             if (p.StrapText != null) text += $"   {GameInput.Name("F", "Y")} {p.StrapText}";
+            if (p.Placing) text += $"   {GameInput.Name("R", "RB")} çevir";
             if (text == null && p.SeatIndex == 0 && !p.Down && p.Car.Motor == EngineState.Off)
                 (text, usable, button) = p.Car.Fuel > 0 ? ("Motoru çalıştır", true, GameInput.Name("F", "Y")) : ("Benzin yok", false, null);
             Show(prompt, text != null);
@@ -154,6 +157,8 @@ namespace Yol
         {
             bool pad = GameInput.UsingPad;
             string N(string name) => GameInput.Name(null, name);
+            if (p.Placing)
+                return pad ? $"Sağ çubukla yer seç   {N("LB")} {N("RB")} çevir   {N("X")} koy" : "Fareyle yer seç   R ya da fare tekerleği çevirir   E koy";
             if (p.Bed)
                 return p.Rider.Holding ? pad ? $"{N("X")} basılı tut   Sağ çubukla yükü geri it" : "E basılı tut   Fareyle yükü geri it"
                     : pad ? $"{N("X")} basılı: yükü tut   {N("B")} kaldır   {N("Y")} kayış" : $"E basılı: yükü tut   Sol tık kaldır   F kayış ({p.Bed.Cargo.FreeStraps} boşta)";
@@ -257,25 +262,19 @@ namespace Yol
             crosshair.EnableInClassList("crosshair--active", p.PromptUsable);
             Show(progress, p.Progress > 0);
             progressFill.style.width = Length.Percent(p.Progress * 100);
-            ShowBag(p.Inventory);
+            ShowBag(p.Inventory, p.SeatIndex == 0);
             ShowNeeds(p.Needs);
             Show(toast, note != null && Time.unscaledTime < noteUntil);
             toast.text = note;
             money.text = $"Kasa: {Trade.Instance.Money} lira";
             ShowBalance(p);
-            Show(speedBox, p.Ride);
-            Show(driveOnly, p.Car);
             if (p.Car)
             {
-                speed.text = Mathf.RoundToInt(Mathf.Abs(p.Car.ForwardSpeed) * 3.6f).ToString();
-                float full = p.Car.Fuel / p.Car.Tank * 100;
-                Bar(fuel, full, full < 15 && Mathf.Repeat(Time.unscaledTime, .8f) < .4f);
                 if (p.Car.Fuel <= 0 && noFuel != p.Car) Notify("Benzin bitti. Dolaptaki bidonu kullan ya da benzinlikten doldur.");
                 noFuel = p.Car.Fuel <= 0 ? p.Car : null;
             }
             string trouble = p.Ride ? Trouble(p.Ride) : null;
             Show(carState, trouble != null);
-            Show(speedBox, p.Car || trouble != null);
             carState.text = trouble;
             hints.text = Hints(p);
         }

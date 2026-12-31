@@ -142,13 +142,23 @@ glass = [quad([(x * (1 - max(0, z - BELT) * .13), -1.785 + (z - BELT - .03) * (.
          quad([(x * (1 - max(0, z - BELT) * .13), C1 - .03, z) for x, z in inset(BW, -.015)])]
 finish(join("BodyGlass", glass))
 
-# roof: a visor over the windscreen and a board with the lorry's name
+# roof: a visor over the windscreen and a painted board above it
 add(prism("visor", [(-1.50, 2.36), (-1.80, 2.27), (-1.80, 2.29), (-1.47, 2.40)], -.80, .80, "teal"))
 add(box("nameboard", (0, -1.36, 2.61), (1.36, .05, .30), "teal", .012, 1))
 add(box("nameline", (0, -1.386, 2.61), (1.30, .012, .24), "teal:-1", .008, 1))
 for z in (2.755, 2.465):
     add(box("nameedge", (0, -1.37, z), (1.40, .07, .028), "gold", .008, 1))
-add(sign_text("YOLA ÇIK", (0, -1.395, 2.605), .20, "cream:2@paint"))
+
+
+def diamond(x, y, z, w, h, key):
+    """A painted lozenge on an upright board, its middle at y."""
+    return prism("lozenge", [(x - w / 2, z), (x, z - h / 2), (x + w / 2, z), (x, z + h / 2)], y - .004, y + .004, key + "@paint", "Y")
+
+
+for k in range(7):
+    x, big = (k - 3) * .185, k % 2 == 1
+    add(diamond(x, -1.392, 2.61, .15, .19 if big else .13, "cream:1" if big else "gold:1"))
+    add(diamond(x, -1.396, 2.61, .07, .09 if big else .06, "rust"))
 for x in (-.64, .64):
     add(cyl("marker", (x, -1.40, 2.80), .035, .05, "gold:1", "Y", 12, .01))
     add(tube("stay", [(x * .8, -1.33, 2.70), (x * .8, -1.05, 2.45)], .010, METAL, 6))
@@ -284,16 +294,116 @@ ia(box("radio", (0, -.434, .82), (.22, .03, .08), "ink", .008, 1))
 for x in (-.08, .08):
     ia(cyl("knob", (x, -.412, .82), .014, .03, METAL, "Y", 10))
 SX = .43                                    # seats and wheel sit this far from the middle
-ia(box("binn", (SX, -.475, 1.0), (.38, .13, .16), "plum:-1", .03, 2))
-DIAL = Vector((SX, -.408, 1.005))
-ia(cyl("dialr", DIAL + Vector((0, -.004, 0)), .066, .012, METAL, "Y", 24))
-ia(cyl("dial", DIAL, .058, .012, "cream:1@ceramic", "Y", 24))
-for k in range(9):
-    a = math.radians(225 - k * 33.75)
-    ia(box("tick", DIAL + Vector((-math.cos(a) * .047, .007, math.sin(a) * .047)), (.012, .003, .004), "ink", rot=(0, math.degrees(a), 0)))
+ia(box("binn", (SX, -.475, .995), (.46, .13, .22), "plum:-1", .035, 3))
+ia(box("hoodlip", (SX, -.400, 1.108), (.42, .05, .012), "plum:-2", .005, 2))
+FACE = -.402                                # front of the dials; the driver looks along -Y, so his left is +X
+
+
+def writing(s, x, z, size, key="ink"):
+    ob = letters(s, size)
+    ob.data.transform(Matrix.Diagonal((1, 1, .05, 1)))
+    return place(paint(ob, key), (x, FACE + .0006, z), (90, 0, 180))
+
+
+def on_dial(at, a, r):
+    """Place on a dial, a in degrees: 0 to the driver's right, 90 up."""
+    return at.x - math.cos(math.radians(a)) * r, at.z + math.sin(math.radians(a)) * r
+
+
+def arc(at, r, a0, a1, wide, key):
+    """A flat coloured band along the edge of a dial."""
+    pts = [math.radians(a) for a in np.linspace(a0, a1, 9)]
+    ring = [on_dial(at, math.degrees(a), r) for a in pts] + [on_dial(at, math.degrees(a), r - wide) for a in reversed(pts)]
+    return prism("arc", ring, FACE, FACE + .0008, key, "Y")
+
+
+def dial(at, r, first, last, steps, names):
+    """names: what is written at every long mark. steps: marks from one name to the next."""
+    ps = [cyl("rim", at + Vector((0, -.003, 0)), r + .007, .014, METAL, "Y", 32, .003), cyl("face", at, r, .012, "cream:2@ceramic", "Y", 32)]
+    n = (len(names) - 1) * steps
+    for k in range(n + 1):
+        a, long = first + (last - first) * k / n, k % steps == 0
+        x, z = on_dial(at, a, r * (.90 if long else .93))
+        ps.append(box("tick", (x, FACE + .0008, z), (r * (.17 if long else .10), .0016, .0032 if long else .002), "ink", rot=(0, a, 0)))
+    for k, t in enumerate(names):
+        if t:
+            ps.append(writing(t, *on_dial(at, first + (last - first) * k / (len(names) - 1), r * .66), r * .27))
+    return ps
+
+
+def pointer(name, at, long):
+    ob = join(name, [box("n", at + Vector((0, .0095, long * .40)), (.0048, .003, long * 1.2), "rust:1@paint"), cyl("nh", at + Vector((0, .0095, 0)), .0085, .006, "ink", "Y", 14)])
+    return ob
+
+
+REVS, DIAL, TANK = Vector((SX + .106, FACE - .006, .979)), Vector((SX - .106, FACE - .006, .979)), Vector((SX, FACE - .006, 1.047))
+gauges = dial(REVS, .062, 225, -45, 2, "0123456") + dial(DIAL, .062, 225, -45, 2, ["0", "20", "40", "60", "80", "100", "120"])
+gauges += [arc(REVS, .061, 2, -45, .006, "rust:1@paint")]
+gauges += dial(TANK, .031, 150, 30, 2, ["", "", ""]) + [arc(TANK, .0305, 150, 130, .005, "rust:1@paint")]
+
+
+def pump(at, key, y=0):
+    x, z = at
+    return [box("p", (x, FACE + .001 + y, z), (.0085, .002, .013), key), box("p", (x, FACE + .001 + y, z - .0075), (.0115, .002, .002), key),
+            box("p", (x - .0065, FACE + .001 + y, z + .001), (.0018, .002, .011), key), box("p", (x - .005, FACE + .001 + y, z + .0065), (.004, .002, .0018), key)]
+
+
+PUMP = (TANK.x, TANK.z - .017)
+gauges += pump(PUMP, "taupe:-1")
+# the truck seen from above; what stands open lights up beside it
+DX0, DZ0 = SX, .966
+gauges += [box("panel", (DX0, FACE - .004, DZ0), (.070, .010, .075), "ink:-1", .004, 1), box("cab", (DX0, FACE + .002, DZ0 + .019), (.024, .003, .017), "sage:1", .001, 1),
+           box("nose", (DX0, FACE + .002, DZ0 + .031), (.017, .003, .007), "sage", .001, 1), box("bedp", (DX0, FACE + .002, DZ0 - .009), (.026, .003, .036), "taupe:1", .001, 1)]
+for o in gauges:
+    ia(o)
+lamps = {"LampFuel": pump(PUMP, "!LampFuel", .0008), "LampGate": [box("l", (DX0, FACE + .002, DZ0 - .0320), (.034, .003, .0065), "!Lamp")],
+         "LampHatch": [box("l", (DX0 - .0200, FACE + .002, DZ0 - .008), (.0085, .003, .019), "!Lamp")]}
+for i, s in enumerate((1, -1)):
+    lamps[f"LampDoor_{i}"] = [box("l", (DX0 + s * .0225, FACE + .002, DZ0 + .016), (.019, .003, .0062), "!Lamp", rot=(0, s * 38, 0))]
+hands = {"NeedleRpm": (REVS, .043), "Needle": (DIAL, .043), "NeedleFuel": (TANK, .021)}
+
+# --- what a driver decorates his cab with ---------------------------------------------------------------
+# a woven runner over the dash, its fringe hangs down in front
+RUN = [(-.86, 1.046), (-.505, 1.0245), (-.436, .930)]
+for k, (t0, t1, key) in enumerate(((0, .10, "gold"), (.10, .16, "teal"), (.16, .62, "wine"), (.62, .68, "teal"), (.68, .78, "gold"), (.78, 1, "wine"))):
+    def along(t):
+        cut = .78                           # where the cloth bends over the edge
+        a, b, u = (RUN[0], RUN[1], t / cut) if t <= cut else (RUN[1], RUN[2], (t - cut) / (1 - cut))
+        return a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u
+    (y0, z0), (y1, z1) = along(t0), along(t1)
+    ia(prism("runner", [(y0, z0), (y1, z1), (y1 + .002, z1 + .005), (y0 + .002, z0 + .005)], -.70, .185, key + "@fabric"))
+for k in range(7):
+    x = -.62 + k * .125
+    y, z = -.715, 1.0365 + .0046
+    ia(place(box("diamond", (0, 0, 0), (.058, .058, .0025), ("cream:1", "gold:1")[k % 2] + "@fabric", rot=(0, 0, 45)), (x, y, z), (-3.5, 0, 0)))
+    ia(place(box("diamond", (0, 0, 0), (.028, .028, .0040), "teal@fabric", rot=(0, 0, 45)), (x, y, z), (-3.5, 0, 0)))
+for k in range(45):
+    x = -.69 + k * .0195
+    ia(box("fringe", (x, -.431, .917), (.010, .006, .034), ("gold:1", "cream:1", "wine:1")[k % 3] + "@fabric", .002, 1))
+
+# a dog that nods along: the body sits on the runner, the head is an object of its own
+DOG = Vector((-.52, -.75, 1.0420))
+FUR, PALE = "ochre:1@fabric", "cream:1@fabric"
+turn = -38                                  # it looks at the driver
+dog = [blob("b", (0, 0, .040), (.036, .040, .044), FUR, 3), blob("belly", (0, .014, .040), (.026, .030, .036), PALE, 3), cyl("base", (0, 0, .004), .046, .010, "umber@wood", "Z", 24, .003),
+       cyl("collar", (0, .004, .076), .022, .010, "rust@leather", "Z", 16, .003), blob("bell", (0, .027, .071), (.007, .007, .007), "gold:1@metal", 2)]
 for s in (-1, 1):
-    ia(cyl("dial2", DIAL + Vector((s * .118, 0, -.01)), .035, .012, "cream:1@ceramic", "Y", 18))
-    ia(box("nd2", DIAL + Vector((s * .118, .008, -.002)), (.004, .003, .026), "rust", rot=(0, s * 30, 0)))
+    dog += [blob("leg", (s * .022, .024, .022), (.011, .013, .020), FUR, 2), blob("paw", (s * .022, .035, .012), (.012, .016, .009), PALE, 2), blob("hip", (s * .030, -.006, .024), (.015, .024, .020), FUR, 2)]
+dog.append(tube("tail", [(0, -.036, .022), (.012, -.056, .032), (.020, -.058, .052)], [.010, .008, .005], FUR, 8))
+head = [blob("h", (0, .004, .112), (.040, .038, .036), FUR, 3), blob("muz", (0, .036, .102), (.021, .021, .016), PALE, 3), blob("nose", (0, .056, .109), (.0075, .006, .006), "ink@ceramic", 2),
+        blob("tongue", (.004, .048, .087), (.007, .007, .010), "wine:2", 2)]
+for s in (-1, 1):
+    head += [blob("eye", (s * .017, .037, .122), (.0052, .0045, .0065), "ink:-1@ceramic", 2), blob("glint", (s * .017 + .0015, .0410, .1245), (.0016, .0012, .0018), "cream:4", 1),
+             blob("ear", (s * .041, .000, .106), (.009, .017, .029), "umber:1@fabric", 2, rot=(0, s * -14, 0))]
+head += [cyl("cap", (0, .000, .143), .036, .016, "teal@fabric", "Z", 24, .007), cyl("captop", (0, -.002, .153), .031, .010, "teal@fabric", "Z", 24, .005),
+         box("peak", (0, .036, .137), (.044, .030, .005), "teal:-1@fabric", .002, 1, rot=(-14, 0, 0)), blob("button", (0, -.002, .159), (.005, .005, .003), "gold@fabric", 1)]
+NECK = DOG + Vector((0, 0, .080))
+for o in dog + head:
+    o.data.transform(Matrix.Scale(1.18, 4))
+    place(o, DOG, (0, 0, turn))             # its face is +Y, toward the seats
+NECK = DOG + Vector((0, 0, .080 * 1.18))
+for o in dog:
+    ia(o)
 
 
 def seat(x, y, w):
@@ -312,8 +422,9 @@ PX = SX - .38
 for x, w in ((.28, .06), (.38, .06), (.49, .05)):
     ia(box("pedal", (x + PX, -.60, .55), (w, .02, .09), METAL, .006, 1, rot=(28, 0, 0)))
     ia(tube("ps", [(x + PX, -.61, .57), (x + PX, -.72, .74)], .009, "ink", 6))
-ia(tube("gear", [(0, -.18, .51), (0, -.16, .66), (.01, -.10, .82)], [.013, .011, .010], METAL, 8))
-ia(blob("gknob", (.01, -.098, .84), (.032, .032, .034), "wine:1", 2))
+STICK, KNOB = Vector((0, -.18, .53)), Vector((.055, -.20, .95))
+gear = [tube("gear", [STICK, (0, -.165, .70), (.030, -.175, .85), KNOB - Vector((.004, 0, .02))], [.015, .013, .012, .011], METAL, 8),  # an object of its own: it moves at every gear change
+        blob("gknob", KNOB, (.034, .034, .036), "wine:1", 2), cyl("gring", KNOB - Vector((.006, 0, .036)), .016, .010, "gold@metal", "Z", 12)]
 ia(cyl("gboot", (0, -.18, .56), .065, .07, "ink", "Z", 12, 0, .02))
 SW = Vector((SX, -.235, .985))
 AX = Vector((0, math.cos(math.radians(30)), math.sin(math.radians(30))))
@@ -324,34 +435,120 @@ MOVE = Vector((0, IY, IZ))
 for o in inside:
     place(o, MOVE)
     add(o)
-DIAL, SW, KEY = DIAL + MOVE, SW + MOVE, KEY + MOVE
+for o in gear + head + [o for ps in lamps.values() for o in ps]:
+    place(o, MOVE)
+finish(join("DogHead", head, NECK + MOVE))
+for n, ps in lamps.items():
+    finish(join(n, ps, DIAL + MOVE))
+for n, (at, long) in hands.items():
+    ob = pointer(n, at + MOVE, long)
+    ob.data.transform(Matrix.Translation(-(at + MOVE)))
+    ob.location = at + MOVE
+    finish(ob)
+DIAL, SW, KEY, STICK, KNOB = DIAL + MOVE, SW + MOVE, KEY + MOVE, STICK + MOVE, KNOB + MOVE
 add(box("mirror", (0, -1.36, 2.24), (.30, .035, .09), "ink", .012, 2))
 add(box("mirrorg", (0, -1.341, 2.24), (.27, .004, .07), "sage:3"))
 add(tube("mirrs", [(0, -1.37, 2.28), (0, -1.40, 2.40)], .008, "ink", 6))
 for s in (-1, 1):
     add(box("sunv", (s * .42, -1.33, 2.33), (.44, .17, .018), "cream:-1", .006, 1, rot=(-10, 0, 0)))
-for k, key in enumerate(("rust:1", "gold:1", "teal:1", "cream:2", "rust:1", "gold:1", "teal:1")):  # beads along the windscreen
-    x = -.66 + k * .22
-    add(tube("thread", [(x, -1.44, 2.36), (x, -1.44, 2.29)], .003, "ink", 5))
-    add(blob("bead", (x, -1.44, 2.275), (.018, .018, .020), key + "@paint", 1))
+
+# sheer curtains: a scalloped one along the top of the windscreen, and one drawn to each side
+TOP, TY = 2.365, -1.455
+
+
+def cloth(name, cols, rows, at, key="!Tulle"):
+    """A sheet from at(u, v), u and v 0..1."""
+    bm = bmesh.new()
+    g = [[bm.verts.new(at(i / cols, j / rows)) for j in range(rows + 1)] for i in range(cols + 1)]
+    for i in range(cols):
+        for j in range(rows):
+            bm.faces.new((g[i][j], g[i + 1][j], g[i + 1][j + 1], g[i][j + 1]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return link(name, bm, key)
+
+
+BOWS, HALF = 8, .755
+
+
+def valance(u, v):
+    long = .125 + .040 * abs(math.sin(math.pi * u * BOWS))
+    return (HALF * (2 * u - 1), TY + .010 * math.sin(u * 2 * math.pi * 26) * (.35 + .65 * v), TOP - long * v)
+
+
+drape = [cloth("tulle", 156, 4, valance), box("rod", (0, TY, TOP), (2 * HALF, .016, .016), "gold@metal", .004, 1)]
+edge = [valance(u, 1) for u in np.linspace(0, 1, 97)]
+drape.append(tube("hem", edge, .0045, "gold:1@fabric", 5))
+for k in range(BOWS + 1):                   # pompoms where two bows meet, little ones in the middle of each
+    x, y, z = valance(k / BOWS, 1)
+    drape += [tube("t", [(x, y, z), (x, y, z - .016)], .0025, "gold@fabric", 5), blob("pom", (x, y, z - .026), (.012, .012, .012), ("rust", "teal", "gold")[k % 3] + "@fabric", 2)]
+for k in range(BOWS):
+    x, y, z = valance((k + .5) / BOWS, 1)
+    drape.append(blob("pom2", (x, y, z - .008), (.007, .007, .007), "cream:2@fabric", 1))
+finish(join("Valance", drape, (0, TY, TOP)), 60)
+for s in (-1, 1):
+    def side(u, v):
+        z = TOP - .70 * v
+        tied = math.exp(-((v - .62) / .16) ** 2)
+        wide = .125 - .075 * tied + .015 * v
+        return (s * (.765 - wide * u + .012 * v), TY - .012 + .014 * math.sin(u * 2 * math.pi * 5) * (1 - .55 * tied), z)
+    add(cloth("side", 30, 14, side))
+    add(tube("sidehem", [side(1, v) for v in np.linspace(0, 1, 15)], .0035, "gold:1@fabric", 5))
+    x, y, z = side(.5, .62)
+    add(box("tie", (x, y, z), (.066, .046, .022), "wine@fabric", .008, 2))
+    add(blob("tiepom", (x - s * .030, y + .026, z - .024), (.011, .011, .012), "gold@fabric", 2))
+
+# prayer beads looped over the mirror's stem, falling behind the mirror; a bottle of scent on a cord around the mirror
+STEM = Vector((0, -1.374, 2.296))
+way = [(0, -1.405, 2.055), (.021, -1.405, 2.078), (.028, -1.405, 2.130), (.024, -1.405, 2.200), (.019, -1.404, 2.262), (.016, -1.390, 2.292), (0, -1.3575, 2.2935)]
+way = np.array(way + [(-x, y, z) for x, y, z in way[-2:0:-1]])
+fine = []
+for i in range(len(way)):                   # a smooth closed line through those points
+    p0, p1, p2, p3 = (way[(i + k) % len(way)] for k in (-1, 0, 1, 2))
+    fine += [((2 * p1) + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t ** 3) / 2 for t in np.linspace(0, 1, 12, endpoint=False)]
+fine = np.array(fine + fine[:1])
+run = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(fine, axis=0), axis=1))])
+BEADS_N = 39
+loop = [tuple(np.interp(run[-1] * (k + .5) / BEADS_N, run, fine[:, c]) for c in range(3)) for k in range(BEADS_N)]
+print(f"  beads: one every {run[-1] / BEADS_N * 1000:.1f} mm")
+ps = [tube("thread", [tuple(p) for p in fine[::4]] + [tuple(fine[0])], .0012, "wine:-1", 4)]
+for k, p in enumerate(loop):
+    ps.append(blob("bead", p, (.0072, .0072, .0072), "gold:1@metal" if k in (12, 26) else "rust:1@ceramic", 2))
+low = Vector((0, -1.405, 2.050))
+ps += [blob("imame", low + Vector((0, 0, -.010)), (.0058, .0058, .017), "rust:1@ceramic", 2), cyl("ring", low + Vector((0, 0, -.028)), .006, .005, "gold:1@metal", "Z", 10)]
+finish(join("Beads", ps, STEM))
+KNOT = low + Vector((0, 0, -.030))
+tas = [tube("ta", [KNOT + Vector((.0045 * math.cos(a), .0045 * math.sin(a), 0)), KNOT + Vector((.0085 * math.cos(a), .0085 * math.sin(a), -.030)), KNOT + Vector((.010 * math.cos(a), .010 * math.sin(a), -.056))], [.0028, .0030, .0022], ("wine", "wine:1")[k % 2] + "@fabric", 5)
+       for k, a in enumerate(np.linspace(0, 2 * math.pi, 9)[:-1])]
+finish(join("Tassel", tas, KNOT))
+SCENT = Vector((-.088, -1.360, 2.193))
+add(box("cord", (SCENT.x, -1.360, 2.24), (.004, .040, .096), "umber"))
+c = SCENT + Vector((0, 0, -.135))
+ps = [tube("string", [SCENT, c + Vector((0, 0, .030))], .0016, "umber", 5),
+      # an eye bead against bad luck
+      cyl("nz", SCENT + Vector((0, 0, -.050)), .0165, .006, "teal:-1@ceramic", "Y", 20, .002), cyl("nz1", SCENT + Vector((0, 0, -.050)), .0110, .0076, "cream:4@ceramic", "Y", 18),
+      cyl("nz2", SCENT + Vector((0, 0, -.050)), .0072, .0090, "sage:1@ceramic", "Y", 14), cyl("nz3", SCENT + Vector((0, 0, -.050)), .0036, .0104, "ink:-1@ceramic", "Y", 10),
+      blob("cap", c + Vector((0, 0, .022)), (.0135, .0135, .012), "umber:2@wood", 2), cyl("neck", c + Vector((0, 0, .008)), .008, .010, "gold@metal", "Z", 12),
+      box("bottle", c + Vector((0, 0, -.018)), (.036, .022, .044), "gold:2@ceramic", .007, 3), box("label", c + Vector((0, 0, -.018)), (.024, .0232, .020), "cream:2", .002, 1),
+      blob("flower", c + Vector((0, .0118, -.018)), (.006, .0012, .006), "rust:1", 2)]
+finish(join("Scent", ps, SCENT))
 finish(join("Body", body))
 
+finish(join("GearLever", gear, STICK))
+empty("GearKnob", KNOB)
 k = KEY + Vector((-.017, 0, 0))
 finish(join("Key", [box("blade", k + Vector((-.010, 0, 0)), (.022, .003, .010), METAL),
                     cyl("bow", k + Vector((-.033, 0, 0)), .015, .005, "gold", "Y", 16)], k))
-rim = revolve("rim", [(.013 * math.cos(a), .178 + .013 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 9)[:-1]], "ink", 36, "Z")
+WHEEL = .212                                # big enough to see all dials through it; RimRadius in PlayerBody.cs
+rim = revolve("rim", [(.017 * math.cos(a), WHEEL + .017 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 11)[:-1]], "ink", 36, "Z")
 sw = [rim, cyl("hub", (0, 0, .005), .042, .035, "wine", "Z", 20, .008), cyl("horn", (0, 0, .024), .022, .008, "gold", "Z", 16)]
 for a in (0, 180, 90):
     r = math.radians(a)
-    sw.append(tube("spoke", [(.035 * math.cos(r), .035 * math.sin(r), 0), (.172 * math.cos(r), .172 * math.sin(r), 0)], .010, METAL, 6))
+    sw.append(tube("spoke", [(.035 * math.cos(r), .035 * math.sin(r), 0), ((WHEEL - .006) * math.cos(r), (WHEEL - .006) * math.sin(r), 0)], .010, METAL, 6))
 for o in sw:
     place(o, rot=(-60, 0, 0))
     place(o, SW)
 finish(join("SteeringWheel", sw, SW))
 empty("SteeringAxis", SW + AX * .1)
-nd = [box("n", DIAL + Vector((0, .010, .017)), (.005, .003, .052), "rust"), cyl("nh", DIAL + Vector((0, .010, 0)), .008, .005, "ink", "Y", 10)]
-finish(join("Needle", nd, DIAL))
-
 # --- bed ----------------------------------------------------------------------------------------------
 bed = []
 ba = bed.append
@@ -426,8 +623,10 @@ for x in (-.90, 0, .90):
 for x in (-.45, .45):
     gate.append(box("gf", (x, GY + .021, BED + H / 2), (.72, .012, H - .20), "cream:1@paint", .003, 1))
     gate.append(box("gfp", (x, GY + .025, BED + H / 2), (.67, .012, H - .25), "gold:-1@paint", .003, 1))
-gate.append(sign_text("YOLUN", (.45, GY + .036, BED + H / 2), .20, "cream:2@paint", True))
-gate.append(sign_text("AÇIK", (-.45, GY + .036, BED + H / 2), .20, "cream:2@paint", True))
+for x in (-.45, .45):
+    for k in (-1, 0, 1):
+        gate.append(diamond(x + k * .21, GY + .033, BED + H / 2, .17, .26 if k == 0 else .18, "cream:1" if k == 0 else "teal"))
+        gate.append(diamond(x + k * .21, GY + .036, BED + H / 2, .08, .12 if k == 0 else .08, "rust"))
 for s in (-1, 1):
     gate.append(cyl("bolt", (s * .985, GY, BOARD - .08), .018, .09, METAL, "X", 10))
 finish(join("Gate", gate, (0, GY, BED - .02)))
@@ -469,6 +668,7 @@ bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, "ArtSource", "Truck.blen
 p = arg("--preview")
 if p:
     hubs = [f"Hub_{i}" for i in range(4)]
+    render_preview(p + "_cab", [((SX, -.66, 1.93), (SX, -1.9, 1.60), 20), ((SX, -.80, 1.86), (SX, -1.24, 1.56), 40), ((.50, -.55, 1.95), (.02, -1.45, 1.80), 30), ((.2, -.9, 1.80), (.05, -1.47, 1.68), 50)], (1000, 680), hide=hubs)
     render_preview(p, [((5.6, -7.0, 3.0), (0, -.1, 1.15), 42), ((-5.6, 7.2, 3.6), (0, .3, 1.1), 42), ((SX, -.76, 1.93), (.35, -2.5, 1.62), 17),
                        ((0, 3.2, 2.6), (0, .2, 1.4), 18)], (1000, 680), hide=hubs)
     for i, a in enumerate((60, -60)):

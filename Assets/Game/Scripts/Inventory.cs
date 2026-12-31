@@ -326,12 +326,16 @@ namespace Yol
             bool driving = player.SeatIndex == 0;
             if (it.Place.Where == ItemWhere.Worn)
             {
-                if (driving) return false;
+                // Out of sight while something bigger is on the back.
+                if (driving || Hands && Hands.Info.OnBack) return false;
                 player.Body.BagPose(player.Car, out position, out rotation);
                 return true;
             }
             if (it != Held) return false;
-            if (it.Place.Where == ItemWhere.Hands) player.Body.CarryPose(it.Info, out position, out rotation);
+            // While choosing its place on the bed, its owner sees it there instead of right in front of the eyes.
+            if (player.IsOwner && player.Placing && !it.Info.OnBack) return false;
+            if (it.Info.OnBack) player.Body.BackPose(it.Info, out position, out rotation);
+            else if (it.Place.Where == ItemWhere.Hands) player.Body.CarryPose(it.Info, out position, out rotation);
             // The driver needs both hands, so the item only appears while eating or drinking.
             else if (driving && !player.Body.Consuming || player.Down) return false;
             else player.Body.GripPose(it.Info, out position, out rotation);

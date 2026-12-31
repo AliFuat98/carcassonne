@@ -20,6 +20,7 @@ namespace Yol
             public Vector3 Controls;
             public float Rpm, RearSpeed;
             public EngineState Motor;
+            public sbyte Gear;
         }
 
         const int StepsPerPacket = 2;      // 25 packets per second at the default 50 Hz physics
@@ -32,6 +33,8 @@ namespace Yol
         public float Rpm { get; private set; }
         public float RearSpeed { get; private set; }
         public EngineState Motor { get; private set; }
+        /// 0 until the first word from the driver.
+        public int Gear { get; private set; }
 
         readonly List<State> buffer = new();
         Rigidbody body;
@@ -62,7 +65,7 @@ namespace Yol
             {
                 Time = Time.fixedTimeAsDouble, Position = body.position, Rotation = body.rotation,
                 Velocity = body.linearVelocity, Spin = body.angularVelocity,
-                Controls = car.Controls, Rpm = car.Rpm, RearSpeed = car.RearSpeed, Motor = car.Motor
+                Controls = car.Controls, Rpm = car.Rpm, RearSpeed = car.RearSpeed, Motor = car.Motor, Gear = (sbyte)car.Gear
             });
         }
 
@@ -109,6 +112,7 @@ namespace Yol
                 Rpm = Mathf.Lerp(a.Rpm, b.Rpm, u);
                 RearSpeed = Mathf.Lerp(a.RearSpeed, b.RearSpeed, u);
                 Motor = a.Motor;
+                Gear = a.Gear;
             }
 
             if (restart)
@@ -133,6 +137,7 @@ namespace Yol
             Rpm = s.Rpm;
             RearSpeed = s.RearSpeed;
             Motor = s.Motor;
+            Gear = s.Gear;
             return (s.Position + s.Velocity * dt, Quaternion.Euler(s.Spin * (Mathf.Rad2Deg * dt)) * s.Rotation);
         }
     }

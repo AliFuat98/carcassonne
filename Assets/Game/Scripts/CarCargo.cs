@@ -114,6 +114,34 @@ namespace Yol
             return found;
         }
 
+        /// The place somebody points at, moved aside just enough to stand flush against what is already there.
+        public bool Fit(Item it, Vector2 wish, int turn, float reach, float deepest, out Vector2 spot)
+        {
+            Vector2 half = BedPose.Half(it.Info, turn, 0);
+            Vector2 Inside(Vector2 p) => new(Mathf.Clamp(p.x, -Side + half.x, Side - half.x), Mathf.Clamp(p.y, Back + half.y, Mathf.Min(deepest, Front - half.y)));
+            wish = spot = Inside(wish);
+            for (int i = 0; i < 8; i++)
+            {
+                bool moved = false;
+                foreach (var other in Item.All)
+                {
+                    if (other == it || !Has(other)) continue;
+                    Vector2 h = half + other.Bed.HalfOf(other.Info), d = spot - other.Bed.At;
+                    float px = h.x - Mathf.Abs(d.x), pz = h.y - Mathf.Abs(d.y);
+                    if (px <= .0005f || pz <= .0005f) continue;
+                    // The shorter way out, unless the side of the bed is in the way.
+                    Vector2 x = spot + new Vector2(d.x < 0 ? -px : px, 0), z = spot + new Vector2(0, d.y < 0 ? -pz : pz);
+                    bool xFits = (Inside(x) - x).sqrMagnitude < 1e-6f, zFits = (Inside(z) - z).sqrMagnitude < 1e-6f;
+                    spot = Inside(xFits == zFits ? px < pz ? x : z : xFits ? x : z);
+                    moved = true;
+                }
+                if (!moved) break;
+            }
+            if ((spot - wish).sqrMagnitude <= reach * reach && Free(spot, half, it)) return true;
+            spot = wish;
+            return false;
+        }
+
         /// Pushes a round body of someone walking in the bed out of the goods.
         public Vector2 KeepOut(Vector2 p, float radius)
         {

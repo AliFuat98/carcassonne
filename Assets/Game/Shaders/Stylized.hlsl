@@ -40,8 +40,9 @@ struct Varyings
     float3 positionWS : TEXCOORD1;
     half4 normalWS    : TEXCOORD2; // w: glow
     half4 tangentWS   : TEXCOORD3;
-    half4 color       : TEXCOORD4; // a: fog
-    half4 ambient     : TEXCOORD5; // a: mist
+    // centroid: with MSAA the pixel's middle can lie outside a sliver, far enough to turn a colour or the mist into neon
+    centroid half4 color   : TEXCOORD4; // a: fog
+    centroid half4 ambient : TEXCOORD5; // a: mist
     UNITY_VERTEX_INPUT_INSTANCE_ID
     UNITY_VERTEX_OUTPUT_STEREO
 };
@@ -131,7 +132,7 @@ half3 Shade(Varyings i, Surface s)
     color += s.color * _Glow.rgb * i.normalWS.w;
 
     color = MixFog(color, i.color.a);
-    return lerp(color, _MistColor.rgb, i.ambient.a);
+    return lerp(max(color, 0), _MistColor.rgb, saturate(i.ambient.a));
 }
 
 half4 StylizedFragment(Varyings i) : SV_Target

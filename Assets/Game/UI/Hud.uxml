@@ -23,16 +23,7 @@
                 <ui:Label name="held" class="bag__held" />
                 <ui:VisualElement name="slots" class="bag__slots" picking-mode="Ignore" />
             </ui:VisualElement>
-            <ui:VisualElement name="speedBox" class="speed hidden">
-                <ui:Label name="carState" class="car-state hidden" />
-                <ui:VisualElement name="driveOnly">
-                <ui:VisualElement class="row speed__row">
-                    <ui:Label name="speed" text="0" class="speed__value" />
-                    <ui:Label text="km/sa" class="speed__unit" />
-                </ui:VisualElement>
-                <ui:VisualElement class="fuel"><ui:Label name="fuelText" text="Benzin" class="fuel__name" /><ui:VisualElement class="need__bar fuel__bar"><ui:VisualElement name="fuel" class="need__fill need__fill--fuel" /></ui:VisualElement></ui:VisualElement>
-                </ui:VisualElement>
-            </ui:VisualElement>
+            <ui:Label name="carState" class="car-state hidden" />
             <ui:VisualElement name="down" class="down hidden" picking-mode="Ignore">
                 <ui:Label text="Bayıldın" class="down__name" />
                 <ui:Label name="downText" class="down__text" />

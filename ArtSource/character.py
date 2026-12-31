@@ -14,6 +14,8 @@ T = V((0, -1, 0))          # thumb side, faces forward
 S = V((.196, .005, 1.180))
 UP, ARM = .25, .485       # shoulder to elbow, shoulder to wrist
 E_, W_ = S + D * UP, S + D * ARM
+KNUCKLE = W_ + D * .088   # here the fingers close, all four together, and once more at the joint
+JOINT = KNUCKLE + (D * math.cos(math.radians(14)) + N * math.sin(math.radians(14))) * .0325
 HIP, KNEE, ANK = V((.112, 0, .76)), V((.120, -.004, .425)), V((.125, .004, .09))
 
 BONES = [("Hips", None, (0, 0, .76), (0, 0, .88)), ("Spine", "Hips", (0, 0, .88), (0, 0, 1.04)),
@@ -24,6 +26,7 @@ for s, x in (("L", 1), ("R", -1)):
     f = lambda v: (v[0] * x, v[1], v[2])
     BONES += [("UpperArm_" + s, "Chest", f(S), f(E_)), ("LowerArm_" + s, "UpperArm_" + s, f(E_), f(W_)),
               ("Hand_" + s, "LowerArm_" + s, f(W_), f(W_ + D * .14)),
+              ("Fingers_" + s, "Hand_" + s, f(KNUCKLE), f(JOINT)), ("Tips_" + s, "Fingers_" + s, f(JOINT), f(JOINT + N * .04)),
               ("Thigh_" + s, "Hips", f(HIP), f(KNEE)), ("Shin_" + s, "Thigh_" + s, f(KNEE), f(ANK)),
               ("Foot_" + s, "Shin_" + s, f(ANK), f((.13, -.16, .04)))]
 GROUPS = [b[0] for b in BONES]
@@ -119,6 +122,11 @@ L.append(skin(tube("cuff", [S + D * a for a in (.436, .441, .455, .472, .477)], 
 L.append(skin(tube("wrist", [W_ - D * .03, W_ + D * .02], .036, SKIN, 10), lambda c: {"LowerArm_L": .5, "Hand_L": .5}))
 palm = loft("palm", [[W_ + D * a + T * (.5 * w * math.cos(q)) + N * (.5 * h * math.sin(q) + o) for q in (2 * math.pi * k / 12 for k in range(12))]
                      for a, w, h, o in ((-.005, .050, .044, 0), (.012, .078, .054, 0), (.045, .094, .056, 0), (.082, .094, .048, 0), (.10, .084, .034, .001))], SKIN)
+def finger_w(co):
+    t = ramp(.75, 1.25, (co - KNUCKLE).dot(JOINT - KNUCKLE) / (JOINT - KNUCKLE).length_squared)
+    return {"Fingers_L": 1 - t, "Tips_L": t}
+
+
 hand = [palm]
 for i, (ln, r) in enumerate(((.90, .0136), (.98, .0140), (.94, .0136), (.78, .0124))):
     p, pts = W_ + D * .088 + T * (.031 - i * .0205), []
@@ -128,7 +136,7 @@ for i, (ln, r) in enumerate(((.90, .0136), (.98, .0140), (.94, .0136), (.78, .01
         p = p + (D * math.cos(a) + N * math.sin(a)) * l * ln
         pts.append(p)
     tip = pts[-1] + (N * .8 - D * .5).normalized() * .006
-    hand.append(tube("f", pts + [tip], [r, r, r * .96, r * .85, r * .45], SKIN, 8))
+    L.append(skin(tube("f", pts + [tip], [r, r, r * .96, r * .85, r * .45], SKIN, 8), finger_w))
 c0 = W_ + D * .020 + T * .018 + N * .002
 c1, c2, c3 = c0 + T * .038 + D * .022 + N * .006, c0 + T * .044 + D * .048 + N * .022, c0 + T * .028 + D * .066 + N * .044
 bez = [c0 * (1 - t) ** 3 + c1 * 3 * t * (1 - t) ** 2 + c2 * 3 * t * t * (1 - t) + c3 * t ** 3 for t in np.linspace(0, 1, 7)]
