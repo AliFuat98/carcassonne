@@ -1,6 +1,7 @@
 #!/bin/bash
 # Playtest on this machine (needs a test build: Tools/unity.sh BuildTest).
-# Usage: Tools/playtest.sh <output folder> [coop|solo|drive|road|car|feel|goods|rescue|spawn|steam|steamroom]
+# Usage: Tools/playtest.sh <output folder> [coop|solo|bench|sweep|drive|road|car|feel|goods|rescue|spawn|steam|steamroom]
+#   bench: cost of a frame from fixed views, with pictures. sweep: the same for single graphics settings. Run them alone.
 #   drive: gears, grip, slides, sound and dust; HANDLING lines are measurements to tune by.
 #   road: bumps, puddles, camera movement, and a crash with a passenger.
 #   car: the view from the seats, steady prompts, trunk, flat tyre, wheel change, engine repair.
@@ -19,6 +20,9 @@ run() { # role log width height
 }
 if [ $MODE = solo ]; then
   run solo solo 1920 1080; LOGS="$OUT/solo.log"
+elif [ $MODE = bench ] || [ $MODE = sweep ]; then
+  [ $MODE = sweep ] && ARGS="$ARGS -sweep"
+  run bench bench 1920 1080; LOGS="$OUT/bench.log"
 elif [ $MODE = drive ]; then
   # five parts side by side, about a minute
   LOGS=; P=7803
@@ -59,6 +63,6 @@ else
   LOGS="$OUT/host.log $OUT/join1.log $OUT/join2.log $OUT/join3.log $OUT/reject.log"
 fi
 wait
-grep -hE "^\[TEST" $LOGS | grep -E "FAIL|DONE|FRAMES|smooth|message|parked|stopped|km/h|HANDLING"
+grep -hE "^\[TEST" $LOGS | grep -E "FAIL|DONE|FRAMES|BENCH|smooth|message|parked|stopped|km/h|HANDLING"
 echo "passed: $(grep -hE '^\[TEST.*PASS' $LOGS | wc -l)"
 grep -hE "Exception|^\[Netcode\]|NullRef" $LOGS | sort | uniq -c | sort -rn | head -12

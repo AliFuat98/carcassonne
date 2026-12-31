@@ -89,9 +89,22 @@ namespace Yol.EditorTools
             PlayerSettings.resizableWindow = true;
 
             var rp = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/PC_RPAsset.asset");
-            rp.shadowDistance = 110;
+            rp.shadowDistance = 70;
+            rp.shadowCascadeCount = 3;
+            rp.cascade3Split = new Vector2(.12f, .36f);
             rp.msaaSampleCount = 4;
-            EditorUtility.SetDirty(rp);
+            rp.supportsCameraOpaqueTexture = false; // nothing refracts, so the screen is not copied
+            rp.gpuResidentDrawerMode = GPUResidentDrawerMode.InstancedDrawing; // same mesh and material: one draw
+            rp.smallMeshScreenPercentage = .15f;
+            Set(rp, ("m_AdditionalLightShadowsSupported", 0), ("m_ReflectionProbeBlending", 0), ("m_ReflectionProbeBoxProjection", 0), ("m_ReflectionProbeAtlas", 0),
+                ("m_SupportsLightCookies", 0), ("m_SupportsLightLayers", 0), ("m_SoftShadowQuality", (int)SoftShadowQuality.Medium));
+
+            // The resident drawer needs its shader variants in the build and replaces static batching, which stores a copy of every tree.
+            Set(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset")[0], ("m_BrgStripping", (int)UnityEditor.Rendering.BatchRendererGroupStrippingMode.KeepAll));
+            var player = new SerializedObject(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset")[0]);
+            var batching = player.FindProperty("m_BuildTargetBatching");
+            for (int i = 0; i < batching.arraySize; i++) batching.GetArrayElementAtIndex(i).FindPropertyRelative("m_StaticBatching").boolValue = false;
+            player.ApplyModifiedPropertiesWithoutUndo();
 
             // The template's ambient occlusion is tuned for large rooms and stains the car interior.
             foreach (var o in AssetDatabase.LoadAllAssetsAtPath("Assets/Settings/PC_Renderer.asset"))
@@ -102,6 +115,20 @@ namespace Yol.EditorTools
                 s.FindProperty("m_Settings.Intensity").floatValue = .35f;
                 s.ApplyModifiedPropertiesWithoutUndo();
             }
+        }
+
+        /// Settings that have no public setter.
+        static void Set(UnityEngine.Object o, params (string name, int value)[] values)
+        {
+            var s = new SerializedObject(o);
+            foreach (var (name, value) in values)
+            {
+                var p = s.FindProperty(name) ?? throw new Exception("No setting " + name);
+                if (p.propertyType == SerializedPropertyType.Boolean) p.boolValue = value != 0;
+                else p.intValue = value;
+            }
+            s.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(o);
         }
 
         static void Textures()

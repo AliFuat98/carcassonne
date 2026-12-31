@@ -12,7 +12,7 @@ namespace Yol
     /// Four-process playtest for development builds: Tools/playtest.sh starts one host and three
     /// clients with "-autotest host|join|reject -out folder". It feeds GameInput and checks results.
     [DefaultExecutionOrder(200)]
-    public class AutoTest : MonoBehaviour
+    public partial class AutoTest : MonoBehaviour
     {
         InputFrame next;
         string outDir, role;
@@ -227,6 +227,7 @@ namespace Yol
         {
             yield return new WaitForSeconds(1);
             if (role == "solo") { yield return Solo(); Finish(); yield break; }
+            if (role == "bench") { yield return Bench(); Finish(); yield break; }
             if (role == "road") { yield return RoadTest(); Finish(); yield break; }
             if (role == "views") { yield return ViewsTest(); Finish(); yield break; }
             if (role == "engine") { yield return EngineTest(); Finish(); yield break; }
