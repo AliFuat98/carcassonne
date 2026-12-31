@@ -228,6 +228,7 @@ namespace Yol
             yield return new WaitForSeconds(1);
             if (role == "solo") { yield return Solo(); Finish(); yield break; }
             if (role == "bench") { yield return Bench(); Finish(); yield break; }
+            if (role == "walk") { yield return WalkTest(); Finish(); yield break; }
             if (role == "road") { yield return RoadTest(); Finish(); yield break; }
             if (role == "views") { yield return ViewsTest(); Finish(); yield break; }
             if (role == "engine") { yield return EngineTest(); Finish(); yield break; }
@@ -700,9 +701,10 @@ namespace Yol
             yield return DriveRoad(9, 18);
             yield return Shot("solo_hd");
             var rb = Car.GetComponent<Rigidbody>();
-            rb.position += Vector3.up * 1.5f;
+            yield return Place(Field(), 0, 0);
+            rb.position += Vector3.up * 2.4f; // clear of the ground with the luggage on the roof, or it is thrown back onto its wheels
             rb.rotation = Car.transform.rotation * Quaternion.Euler(0, 0, 175);
-            yield return new WaitForSeconds(4);
+            yield return new WaitForSeconds(3);
             Check(Car.transform.up.y < .5f, "car flipped for the recovery test");
             next.Recover = true;
             yield return new WaitForSeconds(2);
@@ -1179,6 +1181,7 @@ namespace Yol
             yield return GetIn(0, false);
             yield return Place(Field(), 0, 0);
             var wall = GameObject.CreatePrimitive(PrimitiveType.Cube).transform;
+            wall.GetComponent<Renderer>().sharedMaterial = Car.GetComponentInChildren<MeshRenderer>().sharedMaterial;
             wall.localScale = new Vector3(8, 6, 1);
             wall.position = Car.transform.position + Car.transform.forward * 5.5f;
             yield return new WaitForFixedUpdate();
@@ -1249,6 +1252,7 @@ namespace Yol
             yield return LookSide(0, 4);
             Vector3 field = Field();
             var wall = GameObject.CreatePrimitive(PrimitiveType.Cube).transform;
+            wall.GetComponent<Renderer>().sharedMaterial = Car.GetComponentInChildren<MeshRenderer>().sharedMaterial;
             wall.localScale = new Vector3(8, 6, 1);
             foreach (float v in new[] { 3.5f, 13 })
             {
@@ -1511,7 +1515,7 @@ namespace Yol
                 moved = Mathf.Max(moved, d);
                 if (Keyboard.current != null && Keyboard.current.anyKey.isPressed) keys++;
             }
-            Log($"HANDLING real devices in 2 s: mouse moved in {moves} frames, at most {moved:0} px; keys down in {keys} frames");
+            Log($"HANDLING real devices in 2 s: mouse moved in {moves} frames, at most {moved:0} px; keys down in {keys} frames; window focused {Application.isFocused}");
             StartCoroutine(WatchFlips());
             if (role == "pad" && Mouse.current != null) InputSystem.DisableDevice(Mouse.current);
             if (role == "pad" && Keyboard.current != null) InputSystem.DisableDevice(Keyboard.current);

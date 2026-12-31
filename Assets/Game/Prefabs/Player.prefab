@@ -52,8 +52,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.52, y: 1.6, z: 0.46}
-  m_Center: {x: 0, y: 0.95, z: 0}
+  m_Size: {x: 0.58, y: 1.66, z: 0.54}
+  m_Center: {x: 0, y: 0.86, z: 0}
 --- !u!114 &6567350197518959752
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -129,13 +129,13 @@ CharacterController:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Height: 1.72
+  m_Height: 1.64
   m_Radius: 0.28
   m_SlopeLimit: 48
   m_StepOffset: 0.3
   m_SkinWidth: 0.04
   m_MinMoveDistance: 0.001
-  m_Center: {x: 0, y: 0.9, z: 0}
+  m_Center: {x: 0, y: 0.86, z: 0}
 --- !u!136 &8919784989701346757
 CapsuleCollider:
   m_ObjectHideFlags: 0
@@ -156,9 +156,9 @@ CapsuleCollider:
   m_Enabled: 1
   serializedVersion: 2
   m_Radius: 0.3
-  m_Height: 1.72
+  m_Height: 1.64
   m_Direction: 1
-  m_Center: {x: 0, y: 0.9, z: 0}
+  m_Center: {x: 0, y: 0.86, z: 0}
 --- !u!114 &8128783497486798849
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5184,7 +5184,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: -4396642182433536433, guid: 0974c3b238022124e9954add2bcf0342, type: 3}
       propertyPath: m_Quality
-      value: 2
+      value: 4
       objectReference: {fileID: 0}
     - target: {fileID: -4396642182433536433, guid: 0974c3b238022124e9954add2bcf0342, type: 3}
       propertyPath: m_UpdateWhenOffscreen
@@ -5204,7 +5204,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 1630794972795428178, guid: 0974c3b238022124e9954add2bcf0342, type: 3}
       propertyPath: m_Quality
-      value: 2
+      value: 4
       objectReference: {fileID: 0}
     - target: {fileID: 1630794972795428178, guid: 0974c3b238022124e9954add2bcf0342, type: 3}
       propertyPath: m_UpdateWhenOffscreen
@@ -5252,6 +5252,13 @@ MonoBehaviour:
   - {fileID: 2100000, guid: 5317918ca773048489634e2ced6a33d4, type: 2}
   - {fileID: 2100000, guid: e4ec925428dee0d41a9165ca0a1b8314, type: 2}
   - {fileID: 2100000, guid: c25235ab2e4e9224fb3da8c636bbdc1d, type: 2}
+  Tip: 7
+  Shift: 0.035
+  ViewFollows: 0.08
+  BellyStiffness: 210
+  BellyDamping: 9
+  BellyWeight: 1.5
+  BellyMost: 0.035
   Carrying: 0
   CarryWidth: 0.2
   Down: 0

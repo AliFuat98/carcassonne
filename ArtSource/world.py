@@ -234,19 +234,12 @@ def ground_texture(n=2048):
         wet[near] = np.minimum(wet[near], np.hypot(x[near] - px, y[near] - py) / r)
     lay(sstep(1.45, 1.05, wet + jitter * .5) * .9, col("ochre"))
     lay(sstep(1.10, .95, wet + jitter * .3) * .8, col("umber"))
-    return np.clip(np.round(img), 0, 255).astype(np.uint8)[::-1]
+    # alpha: bare earth and road take the gritty tile of the texture sheet, the rest the grassy one
+    bare = np.maximum.reduce([sstep(4.3, 3.6, e), sstep(.44, .52, sl), sstep(2.0, 1.2, o)])
+    return np.dstack([img, bare * 255])
 
 
-def detail_texture(n=512):
-    c = np.arange(n) / n
-    x, y = np.meshgrid(c, c)
-    g = .45 * vnoise(x * 24, y * 24, 1, 24) + .35 * vnoise(x * 56, y * 56, 2, 56) + .2 * vnoise(x * 128, y * 128, 3, 128)
-    g = (g - g.mean()) / g.std() * 9 + 128
-    return np.repeat(np.clip(g, 80, 176).astype(np.uint8)[..., None], 3, 2)
-
-
-write_png(os.path.join(ART, "Ground.png"), ground_texture())
-write_png(os.path.join(ART, "GroundDetail.png"), detail_texture())
+GROUND = ground_texture()  # written at the end, once it is known what stands on it
 
 # --- terrain chunks ----------------------------------------------------------------------------
 gy, gx = np.gradient(GH, SIZE / CELLS)
@@ -299,9 +292,8 @@ for cj in range(CHUNKS):
         m = bpy.data.materials.get("Ground") or bpy.data.materials.new("Ground")
         me.materials.append(m)
 m.use_nodes = True
-t = m.node_tree.nodes.new("ShaderNodeTexImage")
-t.image = bpy.data.images.load(os.path.join(ART, "Ground.png"))
-m.node_tree.links.new(t.outputs["Color"], m.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+ground_picture = m.node_tree.nodes.new("ShaderNodeTexImage")
+m.node_tree.links.new(ground_picture.outputs["Color"], m.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
 m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 1
 
 # --- water in the puddles ------------------------------------------------------------------------
@@ -319,8 +311,8 @@ for n, (px, py, r, depth) in enumerate(PUDDLES):
 print("ROAD", len(HOLES), "holes", len(HUMPS), "humps", len(PUDDLES), "puddles", int(split.sum()), "fine cells")
 
 # --- grass, one mesh per terrain chunk -------------------------------------------------------------
-GRASS = ["moss", "moss:1", "olive:1", "gold:1", "moss:-1"]
-tufts = [[] for _ in range(CHUNKS * CHUNKS)]
+GRASS, PATCH = ["moss", "moss:1", "olive:1", "gold:1", "moss:-1"], 20  # patches of 24 m, small enough to leave out when far
+tufts = [[] for _ in range(PATCH * PATCH)]
 pts = np.array([(rng.uniform(-190, 190), rng.uniform(-190, 190)) for _ in range(19000)])
 dens = fbm(pts[:, 0] / 17, pts[:, 1] / 17, 77, 2)
 rd, _ = road_dist(pts[:, 0], pts[:, 1])
@@ -328,8 +320,8 @@ for (x, y), q, d in zip(pts, dens, rd):
     keep = sstep(.40, .62, q) * (1 if d < 45 else .45)
     if d < 3.7 or math.hypot(x, y) > 190 or rng.random() > keep:
         continue
-    ci, cj = int((x + SIZE / 2) / SIZE * CHUNKS), int((y + SIZE / 2) / SIZE * CHUNKS)
-    tufts[cj * CHUNKS + ci].append((x, y))
+    ci, cj = int((x + SIZE / 2) / SIZE * PATCH), int((y + SIZE / 2) / SIZE * PATCH)
+    tufts[cj * PATCH + ci].append((x, y))
 for n, ts in enumerate(tufts):
     if not ts:
         continue
@@ -342,7 +334,7 @@ for n, ts in enumerate(tufts):
             r = rng.uniform(.02, .16) * s
             px, py = x + r * math.cos(a), y + r * math.sin(a)
             z = ground(px, py) - .03
-            h, w, lean = rng.uniform(.16, .34) * s, .022 * s, rng.uniform(.04, .15) * s
+            h, w, lean = rng.uniform(.16, .34) * s, .027 * s, rng.uniform(.04, .15) * s
             if bare:
                 continue
             sx, sy = -math.sin(a) * w, math.cos(a) * w
@@ -356,12 +348,13 @@ for n, ts in enumerate(tufts):
         continue
     me = bpy.data.meshes.new(f"Grass_{n}")
     me.from_pydata(vs, [], fs)
-    uv = me.uv_layers.new(name="UVMap")
+    me.uv_layers.new(name="UVMap")
+    col = me.color_attributes.new("Color", "BYTE_COLOR", "CORNER")
     for p in me.polygons:
         nme, tone = parse(GRASS[cs[p.index]])
-        tone += 0 if len(p.vertices) == 4 else 1
-        for l in p.loop_indices:
-            uv.data[l].uv = ((NAMES.index(nme) + .5) / 16, (BASE_TONE + tone + .5) / 8)
+        for l in p.loop_indices:  # dark at the root, light at the tip
+            rgb = shade_of(nme, tone + (-1.6, -1.6, .3, .3, 1.5)[me.loops[l].vertex_index % 5]) / 255
+            col.data[l].color_srgb = (*rgb, 0)
         p.use_smooth = True
     me.normals_split_custom_set_from_vertices([(0, 0, 1)] * len(vs))
     fm = bpy.data.materials.get("Foliage")
@@ -369,7 +362,12 @@ for n, ts in enumerate(tufts):
         fm = final_mat("Palette").copy()
         fm.name = "Foliage"
     me.materials.append(fm)
-    bpy.context.scene.collection.objects.link(bpy.data.objects.new(me.name, me))
+    # the pivot in the middle of the patch, so its distance to the camera means something
+    mid = Vector(((n % PATCH + .5) * SIZE / PATCH - SIZE / 2, (n // PATCH + .5) * SIZE / PATCH - SIZE / 2, ts and ground(*ts[0])))
+    me.transform(Matrix.Translation(-mid))
+    ob = bpy.data.objects.new(me.name, me)
+    ob.location = mid
+    bpy.context.scene.collection.objects.link(ob)
 export(os.path.join(ART, "Models", "Terrain.fbx"))
 terrain_objs = [o for o in bpy.data.objects]
 
@@ -383,66 +381,76 @@ def rough(ob, amt, freq, seed):
     return ob
 
 
-def shade(ob, name, lo=-1, hi=1, z0=None, z1=None):
-    """Pick tones from face height and facing, so foliage has painted light without extra textures."""
-    zs = [v.co.z for v in ob.data.vertices]
-    z0, z1 = min(zs) if z0 is None else z0, max(zs) if z1 is None else z1
-    ks = {t: slot(ob, f"{name}:{t}") for t in range(lo, hi + 1)}
-    for p in ob.data.polygons:
-        q = .55 * (p.center.z - z0) / (z1 - z0) + .45 * (p.normal.z * .5 + .5)
-        p.material_index = ks[max(lo, min(hi, round(lo - .3 + (hi - lo + .6) * q)))]
-    return ob
+style(None, None, 1.3, .9, umber="bark", taupe="bark", stone="rock", ochre="wood", gold="wood", cream="flat", wine="flat", ink="flat")
 
 
-def pine(name, h, layers, leaf, seed):
-    r = random.Random(seed)
-    ps = [tube("t", [(0, 0, -.3), (.03, 0, h * .3), (0, 0, h * .8)], [.19, .14, .06], "umber", 8)]
+def crown(leaf):
+    return leaf + "@leaves"
+
+
+def pine(h, layers, leaf, seed):
+    ps = [tube("t", [(0, 0, -.3), (.03, 0, h * .3), (0, 0, h * .8)], [.21, .15, .06], "umber", 8)]
     for i in range(layers):
         f = i / (layers - 1)
         z0, rad = h * (.20 + .56 * f), (h * .235) * (1 - f * .72)
         zt = z0 + h * (.30 - .08 * f)
         n, rings = 18, []
-        for q, (kr, kz) in enumerate(((.20, .10), (1.0, 0), (.93, .07), (.50, .48), (.03, 1.0))):
-            rings.append([(rad * kr * (1 + (.13 * math.cos(a * 6 + seed + i) if q in (1, 2) else 0)) * math.cos(a + i * .5),
-                           rad * kr * (1 + (.13 * math.cos(a * 6 + seed + i) if q in (1, 2) else 0)) * math.sin(a + i * .5),
-                           z0 + (zt - z0) * kz - (.10 * math.cos(a * 6 + seed + i) if q == 1 else 0)) for a in (2 * math.pi * m / n for m in range(n))])
-        ps.append(shade(loft("c", rings, leaf), leaf, -1, 1, 0, h))
+        for q, (kr, kz) in enumerate(((.30, .13), (.97, 0), (1.0, .045), (.90, .13), (.52, .50), (.05, 1.0))):
+            wave = lambda a: 1 + (.13 * math.cos(a * 6 + seed + i) if q in (1, 2, 3) else 0)
+            rings.append([(rad * kr * wave(a) * math.cos(a + i * .5), rad * kr * wave(a) * math.sin(a + i * .5),
+                           z0 + (zt - z0) * kz - (.10 * math.cos(a * 6 + seed + i) if q in (1, 2) else 0)) for a in (2 * math.pi * m / n for m in range(n))])
+        ps.append(loft("c", rings, crown(leaf)))
     return ps
 
 
-def broad(name, h, leaf, seed):
-    r = random.Random(seed)
-    ps = [tube("t", [(0, 0, -.3), (.05, .02, h * .25), (-.03, .04, h * .5)], [.24, .17, .11], "umber", 9)]
+def broad(h, leaf, seed):
+    ps = [tube("t", [(0, 0, -.3), (.05, .02, h * .25), (-.03, .04, h * .5)], [.27, .18, .12], "umber", 9)]
     for a in (0.4, 2.5, 4.4):
-        ps.append(tube("b", [(0, .03, h * .38), (.55 * math.cos(a), .55 * math.sin(a), h * .56)], [.09, .05], "umber", 6))
+        ps.append(tube("b", [(0, .03, h * .38), (.55 * math.cos(a), .55 * math.sin(a), h * .56)], [.10, .05], "umber", 6))
     for i, (x, y, z, s) in enumerate(((0, 0, .74, .27), (.21, .05, .60, .19), (-.19, .11, .62, .20), (-.02, -.21, .59, .19), (.05, .17, .82, .16))):
-        b = blob("l", (x * h, y * h, z * h), (s * h, s * h, s * h * .82), leaf, 2)
-        rough(b, .07 * h, 1.7 / h * 2, seed + i)
-        ps.append(shade(b, leaf, -1, 1, h * .4, h))
+        b = blob("l", (x * h, y * h, z * h), (s * h, s * h, s * h * .82), crown(leaf), 3 if i == 0 else 2)
+        ps.append(rough(b, .06 * h, 1.7 / h * 2, seed + i))
     return ps
 
 
-def poplar(name, h, leaf, seed):
-    ps = [tube("t", [(0, 0, -.3), (0, 0, h * .4)], [.17, .11], "taupe", 8)]
+def poplar(h, leaf, seed):
+    ps = [tube("t", [(0, 0, -.3), (0, 0, h * .4)], [.18, .11], "taupe", 8)]
     rings = []
-    for f, rr in ((.13, .02), (.17, .065), (.30, .105), (.48, .115), (.66, .095), (.83, .06), (.95, .025), (1.0, .004)):
-        rings.append([(h * rr * math.cos(a), h * rr * math.sin(a), h * f) for a in (2 * math.pi * m / 12 for m in range(12))])
-    ps.append(shade(rough(loft("l", rings, leaf), .16, 1.3, seed), leaf, -1, 1, 0, h))
+    for f, rr in ((.13, .02), (.17, .065), (.24, .092), (.32, .108), (.48, .115), (.60, .104), (.72, .084), (.83, .06), (.92, .034), (.98, .012), (1.0, .003)):
+        rings.append([(h * rr * math.cos(a), h * rr * math.sin(a), h * f) for a in (2 * math.pi * m / 14 for m in range(14))])
+    ps.append(rough(loft("l", rings, crown(leaf)), .17, 1.3, seed))
     return ps
 
 
-def rock(seed, s):
-    b = rough(blob("r", (0, 0, 0), s, "stone", 2), .30 * min(s), .9 / max(s), seed)
-    b.data.transform(Matrix.Translation((0, 0, s[2] * .45)))
-    return [shade(b, "stone", -2, 1)]
+def rock(seed, s, points=15):
+    """A few big faces with round edges."""
+    r = random.Random(seed * 77)
+    bm = bmesh.new()
+    for k in range(points):  # evenly spread over a ball, then shaken
+        z = 1 - 2 * (k + .5) / points
+        a, q = k * 2.399963 + r.uniform(-.35, .35), math.sqrt(1 - z * z)
+        k_ = r.uniform(.86, 1.08)
+        bm.verts.new((s[0] * q * math.cos(a) * k_, s[1] * q * math.sin(a) * k_, s[2] * z * k_))
+    bmesh.ops.convex_hull(bm, input=bm.verts)
+    bmesh.ops.dissolve_limit(bm, angle_limit=math.radians(16), verts=bm.verts, edges=bm.edges)
+    ob = bevel(link("r", bm, "stone"), .13 * min(s), 2, 12)
+    ob.data.transform(Matrix.Translation((0, 0, s[2] * .45)))
+    return [ob]
 
 
 def bush(leaf, seed):
-    r = random.Random(seed)
-    ps = []
-    for x, y, s in ((0, 0, .55), (.45, .15, .40), (-.38, .22, .42), (.05, -.38, .38)):
-        ps.append(shade(rough(blob("b", (x, y, s * .55), (s, s, s * .85), leaf, 2), .10, 3, seed + x), leaf, -2, 1, 0, .95))
-    return ps
+    return [rough(blob("b", (x, y, s * .55), (s, s, s * .85), crown(leaf), 2), .10, 3, seed + x)
+            for x, y, s in ((0, 0, .55), (.45, .15, .40), (-.38, .22, .42), (.05, -.38, .38))]
+
+
+def round_crown(at, n, keys):
+    """Leaves are shaded as one soft ball instead of many."""
+    leafy = np.char.endswith(keys.astype(str), "@leaves")
+    if not leafy.any():
+        return n
+    lo, hi = at[leafy].min(0), at[leafy].max(0)
+    out = unit((at - (lo + hi) / 2 + [0, 0, (hi - lo)[2] * .12]) / np.maximum(hi - lo, .1))
+    return np.where(leafy[:, None], unit(n) * .55 + out * .65, n)
 
 
 def fence():
@@ -472,14 +480,15 @@ def jump():
 for o in list(bpy.data.objects):
     o.hide_set(True)
 props = {
-    "Pine_A": pine("p", 7.5, 5, "teal", 1), "Pine_B": pine("p", 5.4, 4, "teal", 4), "Broad_A": broad("b", 5.6, "olive", 2),
-    "Broad_B": broad("b", 4.6, "gold", 5), "Broad_C": broad("b", 5.0, "terra", 8), "Poplar": poplar("p", 8.6, "moss", 3),
+    "Pine_A": pine(7.5, 5, "teal", 1), "Pine_B": pine(5.4, 4, "teal", 4), "Broad_A": broad(5.6, "olive", 2),
+    "Broad_B": broad(4.6, "gold", 5), "Broad_C": broad(5.0, "terra", 8), "Poplar": poplar(8.6, "moss", 3),
     "Rock_A": rock(1, (.9, .7, .55)), "Rock_B": rock(2, (.55, .62, .42)), "Rock_C": rock(5, (1.7, 1.3, 1.25)),
     "Bush_A": bush("olive", 1), "Bush_B": bush("moss", 4), "Fence": fence(), "Sign": sign(), "Ramp": jump(),
 }
 final = []
 for n, ps in props.items():
-    ob = finish(join(n, ps), 62 if n[:4] in ("Pine", "Broa", "Popl", "Bush") else 30, weighted=not n.startswith(("Pine", "Broad", "Poplar", "Bush", "Rock")))
+    leafy = n[:4] in ("Pine", "Broa", "Popl", "Bush")
+    ob = finish(join(n, ps), 80 if leafy else 40, weighted=not leafy, normals=round_crown if n[:4] in ("Broa", "Popl", "Bush") else None)
     final.append(ob)
     print(f"  {n}: {tris([ob])}")
 bpy.ops.object.select_all(action="DESELECT")
@@ -553,6 +562,22 @@ data = dict(spawn=dict(x=float(-SP[0]), y=float(RH[SPAWN_I]), z=float(-SP[1]), y
             road=[dict(x=a, y=b, z=c) for a, b, c in wp], puddles=water, items=out)
 with open(os.path.join(ART, "World.json"), "w") as f:
     json.dump(data, f, separators=(",", ":"))
+
+# --- soft contact shade on the ground under everything that stands there --------------------------------
+n = len(GROUND)
+for o in out:
+    r_, k_ = {"Pine": (1.9, .34), "Broa": (1.9, .30), "Popl": (1.3, .30), "Rock": (1.0, .40), "Bush": (1.0, .36)}.get(o["kind"][:4], (0, 0))
+    r_ *= o["scale"] * (2.1 if o["kind"] == "Rock_C" else 1)
+    if not r_:
+        continue
+    cx, cy, R = ((-o["x"] / SIZE + .5) * n, (-o["z"] / SIZE + .5) * n, r_ / SIZE * n)
+    x0, x1, y0, y1 = (int(max(0, cx - R)), int(min(n, cx + R + 2)), int(max(0, cy - R)), int(min(n, cy + R + 2)))
+    gy_, gx_ = np.mgrid[y0:y1, x0:x1]
+    m = (1 - sstep(.25, 1, np.hypot(gx_ + .5 - cx, gy_ + .5 - cy) / R)) * k_
+    GROUND[y0:y1, x0:x1, :3] += (DARK - GROUND[y0:y1, x0:x1, :3]) * m[..., None]
+write_png(os.path.join(ART, "Ground.png"), np.clip(np.round(GROUND), 0, 255).astype(np.uint8)[::-1])
+ground_picture.image = bpy.data.images.load(os.path.join(ART, "Ground.png"))
+ground_picture.image.alpha_mode = "CHANNEL_PACKED"
 from collections import Counter
 print("PLACED", Counter(o["kind"] for o in out), "tufts", sum(map(len, tufts)))
 

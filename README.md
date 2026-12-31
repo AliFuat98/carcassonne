@@ -83,6 +83,8 @@ Süreler `Player` prefabındaki **Needs**, yakıt `Car` prefabındaki **Fuel**, 
 Tek kaynak: [Lost Century](https://lospec.com/palette-list/lost-century) (SurrealEmber, 16 renk) ve bu renklerin açık/koyu tonları.
 Yeni renk eklerken `Scripts/Palette.cs` (kod), `UI/Theme.uss` (arayüz) veya `ArtSource/lib.py` (modeller) içinden seç.
 
+Modellerin rengi köşe renklerindedir; açık-koyu geçişi, kenar parlaması ve köşe gölgeleri Blender'da bu renklere işlenir. Kumaş, tahta, metal gibi yüzeylerin dokusu ortak iki resimden gelir (`Art/Surfaces_Mask.png`, `Art/Surfaces_Normal.png`). Hepsini tek shader çizer: `Shaders/Stylized.shader`; zemininki `StylizedGround.shader`.
+
 ## Kod
 
 | Dosya | Görevi |
@@ -97,6 +99,7 @@ Yeni renk eklerken `Scripts/Palette.cs` (kod), `UI/Theme.uss` (arayüz) veya `Ar
 | `CarCrash.cs` | çarpmanın şiddeti, elden fırlayan ve bagajdan düşen eşyalar |
 | `CarDamage.cs` | motor, direksiyon, lastik ve kaporta hasarı, duman |
 | `CameraFeel.cs` | arabadayken baş hareketi, sarsıntı, hızla genişleyen görüş |
+| `Atmosphere.cs` | vadideki pusun rengi ve yüksekliği |
 | `Options.cs` | oyuncunun ses ve kamera ayarı |
 | `RoadPath.cs` | yolun ve su birikintilerinin yeri, zeminin ne kadar gevşek olduğu |
 | `CarSync.cs` | arabanın hareketini, pedalları ve motor devrini yolculara akıcı biçimde aktarır |
@@ -130,6 +133,12 @@ blender -b -P ArtSource/car.py
 
 Sonra Unity'de **Yola Çık > Sahneyi ve prefabları yeniden oluştur**. Bu komut `Drive.unity` sahnesinin ve `Prefabs/` klasörünün üzerine yazar.
 
+Yüzey dokularını `ArtSource/textures.py` üretir. Bir parçanın yüzeyi malzeme adının sonuna yazılır: `cream@ceramic`. Yüzeylerin listesi `ArtSource/lib.py` içindeki `SURFACES`.
+
+Uzaktaki modelleri Unity kendisi sadeleştirir (Mesh LOD), çimler 95 metreden sonra çizilmez. İkisi de `GameBuilder.cs` içinde ayarlıdır.
+
+Karakterin paytak yürüyüşü `PlayerBody.cs` içindeki **Tip**, **Shift** ve **Belly** değerleridir. **ViewFollows** oyuncunun kendi görüşünün ne kadar sallandığını belirler.
+
 Sesleri `ArtSource/sounds.py` aynı şekilde üretir. Gerçek kayıt kullanmak için `Art/Sounds` içindeki WAV dosyasını değiştir; motor kaydının devrini `GameBuilder.cs` içindeki `CarSounds` satırına yaz.
 
 Yolun çukurları, tümsekleri ve suları `ArtSource/world.py` içindeki "road surface" bölümündedir.
@@ -138,4 +147,5 @@ Yolun çukurları, tümsekleri ve suları `ArtSource/world.py` içindeki "road s
 
 `Tools/unity.sh BuildTest`, ardından `Tools/playtest.sh <klasör>` (4 kişi) veya `Tools/playtest.sh <klasör> solo`.
 `drive` sürüşü ölçer: vites, tutunma, kayma, ses. `road` bozuk yolu, kamera hareketini ve iki kişiyle çarpmayı dener. `feel` marşı, dolu arabayı ve sanal bir gamepad'i dener. `car` koltuklardan görüşü, bagajı, teker değişimini ve motor tamirini dener. `goods` eşyaları, benzinliği ve yakıtı, `rescue` iki kişiyle bayılma ve yardımlaşmayı dener.
+`walk` karakterin yürüyüşünü çeker ve görüşün ne kadar sallandığını ölçer. `bench` dört sabit görüntüde bir karenin maliyetini, `sweep` grafik ayarlarının tek tek etkisini ölçer; bu ikisini tek başına çalıştır.
 `steam` aynı 4 kişilik testi Steam soketleriyle yapar, `steamroom` gerçek bir Steam odası açıp kapatır (ikisi için Steam açık olmalı).

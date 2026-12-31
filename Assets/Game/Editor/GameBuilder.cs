@@ -106,14 +106,12 @@ namespace Yol.EditorTools
             for (int i = 0; i < batching.arraySize; i++) batching.GetArrayElementAtIndex(i).FindPropertyRelative("m_StaticBatching").boolValue = false;
             player.ApplyModifiedPropertiesWithoutUndo();
 
-            // The template's ambient occlusion is tuned for large rooms and stains the car interior.
+            // The models carry their own occlusion (ArtSource/lib.py). In screen space it cost a third of the frame.
             foreach (var o in AssetDatabase.LoadAllAssetsAtPath("Assets/Settings/PC_Renderer.asset"))
             {
                 if (!o || o.GetType().Name != "ScreenSpaceAmbientOcclusion") continue;
-                var s = new SerializedObject(o);
-                s.FindProperty("m_Settings.Radius").floatValue = .12f;
-                s.FindProperty("m_Settings.Intensity").floatValue = .35f;
-                s.ApplyModifiedPropertiesWithoutUndo();
+                ((ScriptableRendererFeature)o).SetActive(false);
+                EditorUtility.SetDirty(o);
             }
         }
 
@@ -131,11 +129,28 @@ namespace Yol.EditorTools
             EditorUtility.SetDirty(o);
         }
 
+        /// Tiles of the shared texture sheet, the same order as SURFACES in ArtSource/lib.py.
+        const int GrassTile = 15, EarthTile = 11;
+
         static void Textures()
         {
-            Tex("Palette", t => { t.filterMode = FilterMode.Point; t.mipmapEnabled = false; t.textureCompression = TextureImporterCompression.Uncompressed; });
-            Tex("Ground", t => { t.anisoLevel = 8; t.wrapMode = TextureWrapMode.Clamp; t.textureCompression = TextureImporterCompression.CompressedHQ; });
-            Tex("GroundDetail", t => { t.sRGBTexture = false; t.anisoLevel = 8; t.wrapMode = TextureWrapMode.Repeat; });
+            Tex("Surfaces_Mask", t => { Sheet(t); t.sRGBTexture = false; });
+            Tex("Surfaces_Normal", t => { Sheet(t); t.textureType = TextureImporterType.NormalMap; });
+            Tex("Ground", t => { t.anisoLevel = 4; t.wrapMode = TextureWrapMode.Clamp; t.alphaSource = TextureImporterAlphaSource.FromInput; t.textureCompression = TextureImporterCompression.CompressedHQ; });
+        }
+
+        /// 4 x 4 tiles become the layers of one texture array: every tile repeats without touching its neighbours.
+        static void Sheet(TextureImporter t)
+        {
+            var s = new TextureImporterSettings();
+            t.ReadTextureSettings(s);
+            s.textureShape = TextureImporterShape.Texture2DArray;
+            s.flipbookColumns = s.flipbookRows = 4;
+            t.SetTextureSettings(s);
+            t.wrapMode = TextureWrapMode.Repeat;
+            t.anisoLevel = 4;
+            t.maxTextureSize = 2048;
+            t.textureCompression = TextureImporterCompression.CompressedHQ;
         }
 
         static Texture2D[] Icons() => Enum.GetNames(typeof(ItemKind)).Select(n =>
@@ -176,30 +191,39 @@ namespace Yol.EditorTools
             return m;
         }
 
-        static void Emit(Material m, Color c)
+        /// The one look of everything solid. Colour is painted on the vertices by ArtSource/lib.py.
+        static Material Solid(string name, string shader = "Yol/Stylized")
         {
-            m.EnableKeyword("_EMISSION");
-            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
-            m.SetColor("_EmissionColor", c);
+            var m = Mat(name, shader);
+            m.SetTexture("_Mask", AssetDatabase.LoadAssetAtPath<Texture2DArray>(Root + "Art/Surfaces_Mask.png") ?? throw new Exception("The mask sheet is no texture array"));
+            m.SetTexture("_NormalSheet", AssetDatabase.LoadAssetAtPath<Texture2DArray>(Root + "Art/Surfaces_Normal.png") ?? throw new Exception("The normal sheet is no texture array"));
+            m.SetColor("_Glow", Color.white * .9f);
+            // Shade leans toward the palette's plum without getting darker.
+            m.SetColor("_ShadowTint", Color.Lerp(Color.white, Palette.Plum / Palette.Plum.grayscale, .22f));
+            m.SetColor("_Rim", Palette.Tone(Palette.Sand, 2) * .8f);
+            m.SetFloat("_NormalScale", 1);
+            m.SetFloat("_ToneScale", 1);
+            m.SetFloat("_Specular", 1);
+            m.SetFloat("_Cull", 2);
+            m.enableInstancing = true;
+            return m;
         }
 
         static void Materials()
         {
-            var palette = AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "Art/Palette.png");
-            Lit("Palette", Color.white, .22f, palette);
-            var foliage = Lit("Foliage", Color.white, 0, palette);
+            Solid("Palette");
+            for (int i = 0; i < 4; i++) Solid("Accent_" + i).SetColor("_Accent", Palette.Players[i]);
+            mats["Accent"] = mats["Accent_0"];
+            var foliage = Solid("Foliage");
             foliage.SetFloat("_Cull", 0);
-            foliage.doubleSidedGI = true;
-            foreach (var m in new[] { foliage }) { m.SetFloat("_SpecularHighlights", 0); m.EnableKeyword("_SPECULARHIGHLIGHTS_OFF"); m.SetFloat("_EnvironmentReflections", 0); m.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF"); }
+            foliage.SetFloat("_Specular", 0);
 
-            var ground = Lit("Ground", Color.white, 0, AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "Art/Ground.png"));
-            ground.SetTexture("_DetailAlbedoMap", AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "Art/GroundDetail.png"));
-            ground.SetTextureScale("_DetailAlbedoMap", Vector2.one * 90);
-            ground.EnableKeyword("_DETAIL_MULX2");
-            ground.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
-            ground.SetFloat("_SpecularHighlights", 0);
-            ground.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
-            ground.SetFloat("_EnvironmentReflections", 0);
+            var ground = Solid("Ground", "Yol/Stylized Ground");
+            ground.SetTexture("_Map", AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "Art/Ground.png"));
+            ground.SetVector("_Detail", new Vector4(150, 150, GrassTile, EarthTile)); // a tile every 3.2 m
+            ground.SetColor("_Rim", Color.black);
+            ground.SetFloat("_Specular", .4f);
+            ground.SetFloat("_NormalScale", .8f);
 
             var glassColor = Palette.Tone(Palette.Sage, 2);
             glassColor.a = .16f;
@@ -210,9 +234,6 @@ namespace Yol.EditorTools
             pool.a = .72f;
             Transparent(Lit("Water", pool, .92f));
 
-            Emit(Lit("Glow", Palette.Tone(Palette.Cream, 3), .5f), Palette.Tone(Palette.Cream, 2) * .55f);
-            Emit(Lit("Tail", Palette.Tone(Palette.Wine, 1), .5f), Palette.Rust * .5f);
-            for (int i = 0; i < 4; i++) Lit("Accent_" + i, Palette.Players[i], .12f);
             Lit("Stink", Palette.Moss, 0);
             var dust = Mat("Dust", "Universal Render Pipeline/Particles/Unlit"); // each puff brings its own palette colour
             dust.SetColor("_BaseColor", Color.white);
@@ -222,7 +243,6 @@ namespace Yol.EditorTools
             dust.SetFloat("_SoftParticlesEnabled", 1);
             dust.SetVector("_SoftParticleFadeParams", new Vector4(0, 1 / .5f, 0, 0));
             dust.EnableKeyword("_SOFTPARTICLES_ON");
-            mats["Accent"] = mats["Accent_0"];
 
             var sky = Mat("Sky", "Yol/Palette Sky");
             sky.SetColor("_Top", Color.Lerp(Palette.Sage, Palette.Teal, .22f));
@@ -336,10 +356,13 @@ namespace Yol.EditorTools
                 imp.importCameras = imp.importLights = imp.importBlendShapes = false;
                 imp.isReadable = n is "Props" or "Terrain" or "Station" or "Car"; // the car's body crumples
                 imp.importNormals = ModelImporterNormals.Import;
-                imp.importTangents = ModelImporterTangents.None;
+                imp.importTangents = ModelImporterTangents.CalculateMikk;
+                // Simpler versions for the distance, chosen by size on screen. They share the vertices, so they cost little memory.
+                // The terrain keeps one version: its pieces would come apart at the seams.
+                imp.generateMeshLods = n != "Terrain";
                 imp.meshCompression = ModelImporterMeshCompression.Off;
-                foreach (var m in new[] { "Palette", "Glass", "Glow", "Tail", "Accent", "Ground", "Foliage", "Water" })
-                    imp.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), m), mats[m]);
+                foreach (var m in new[] { "Palette", "Glass", "Ground", "Foliage", "Water" }) // a whole character wears its player's material
+                    imp.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), m), mats[n == "Character" && m == "Palette" ? "Accent" : m]);
                 imp.SaveAndReimport();
             }
         }
@@ -629,15 +652,15 @@ namespace Yol.EditorTools
             var root = new GameObject("Player") { layer = LayerPlayer };
             var cc = root.AddComponent<CharacterController>();
             cc.radius = .28f;
-            cc.height = 1.72f;
-            cc.center = Vector3.up * .90f;
+            cc.height = 1.64f;
+            cc.center = Vector3.up * .86f;
             cc.slopeLimit = 48;
             cc.stepOffset = .3f;
             cc.skinWidth = .04f;
             var cap = root.AddComponent<CapsuleCollider>();
             cap.radius = .30f;
-            cap.height = 1.72f;
-            cap.center = Vector3.up * .90f;
+            cap.height = 1.64f;
+            cap.center = Vector3.up * .86f;
             cap.isTrigger = true;
             Network(root);
             var p = root.AddComponent<Player>();
@@ -647,12 +670,12 @@ namespace Yol.EditorTools
             p.Capsule = cap;
             var model = (GameObject)PrefabUtility.InstantiatePrefab(Model("Character"), root.transform);
             var body = p.Body = model.AddComponent<PlayerBody>();
-            var aim = Box<Interactable>(model.transform, "PlayerTrigger", LayerInteract, new Vector3(0, .95f, 0), new Vector3(.52f, 1.6f, .46f), true);
+            var aim = Box<Interactable>(model.transform, "PlayerTrigger", LayerInteract, new Vector3(0, .86f, 0), new Vector3(.58f, 1.66f, .54f), true);
             aim.Kind = InteractKind.Player;
             aim.Player = p;
             var skins = model.GetComponentsInChildren<SkinnedMeshRenderer>();
             if (skins.Length != 2) throw new Exception("Expected 2 skinned meshes, got " + skins.Length);
-            foreach (var s in skins) { s.updateWhenOffscreen = true; s.gameObject.layer = LayerPlayer; s.quality = SkinQuality.Bone2; }
+            foreach (var s in skins) { s.updateWhenOffscreen = true; s.gameObject.layer = LayerPlayer; s.quality = SkinQuality.Bone4; }
             body.AccentRenderers = skins;
             body.HeadRenderer = skins.First(s => s.sharedMesh.name == "Head" || s.name == "Head");
             body.AccentMaterials = Enumerable.Range(0, 4).Select(i => mats["Accent_" + i]).ToArray();
@@ -795,6 +818,10 @@ namespace Yol.EditorTools
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
             RenderSettings.reflectionIntensity = 0;
 
+            var air = new GameObject("Atmosphere").AddComponent<Atmosphere>();
+            air.Mist = Color.Lerp(Palette.Tone(Palette.Sand, 3), Palette.Tone(Palette.Sage, 3), .35f);
+            air.Top = world.spawn.y + 3;
+
             var volume = new GameObject("Post").AddComponent<Volume>();
             volume.isGlobal = true;
             volume.sharedProfile = Profile();
@@ -810,8 +837,9 @@ namespace Yol.EditorTools
                 g.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var r = g.AddComponent<MeshRenderer>();
                 r.sharedMaterials = c.GetComponent<MeshRenderer>().sharedMaterials;
-                r.shadowCastingMode = grass || water ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                r.shadowCastingMode = ShadowCastingMode.Off; // the slopes are too gentle to shade the valley, and the ground is most of the triangles
                 if (!grass && !water) g.AddComponent<MeshCollider>().sharedMesh = mesh;
+                if (grass) Hide(g, r, mesh, 95);
             }
 
             var scenery = new GameObject("Scenery").transform;
@@ -859,7 +887,7 @@ namespace Yol.EditorTools
 
             var cam = new GameObject("Main Camera") { tag = "MainCamera" }.AddComponent<Camera>();
             cam.gameObject.AddComponent<AudioListener>();
-            cam.fieldOfView = 68;
+            cam.fieldOfView = ViewAngle;
             cam.nearClipPlane = .04f;
             cam.farClipPlane = 700;
             cam.transform.position = car.transform.TransformPoint(new Vector3(4, 2, 5));
@@ -917,6 +945,18 @@ namespace Yol.EditorTools
             var rest = EditorBuildSettings.scenes.Where(s => s.path != ScenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) }.Concat(rest).ToArray();
         }
+
+        /// Fades the object out beyond a distance in metres.
+        static void Hide(GameObject g, Renderer r, Mesh mesh, float distance)
+        {
+            var group = g.AddComponent<LODGroup>();
+            group.fadeMode = LODFadeMode.CrossFade;
+            float size = mesh.bounds.size.magnitude;
+            group.SetLODs(new[] { new LOD(size / (2 * distance * Mathf.Tan(ViewAngle / 2 * Mathf.Deg2Rad)) * QualitySettings.lodBias, new[] { r }) { fadeTransitionWidth = .3f } });
+            group.RecalculateBounds();
+        }
+
+        const float ViewAngle = 68;
 
         static VolumeProfile Profile()
         {

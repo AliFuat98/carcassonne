@@ -6,8 +6,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import *
 
 reset()
-write_palette(os.path.join(ART, "Palette.png"))
 METAL = "stone"
+style(reach=.10, shade=.8, stone="metal", gold="metal", taupe="metal", teal="paint", rust="paint", cream="flat", umber="leather", ochre="flat",
+      olive="fabric", wine="paint", moss="paint", ink="rubber", sand="flat")
 
 
 def lathe(name, pts, key, seg=20):

@@ -5,6 +5,8 @@ from lib import *
 
 reset()
 PAINT, ROOF, DARKTRIM, METAL, INNER = "rust", "cream", "plum:-1", "stone", "sand"
+style(.25, 1.85, .32, rust="paint", cream="paint", plum="rubber", stone="metal", sand="fabric", terra="leather", wine="leather", ink="rubber",
+      gold="metal", taupe="metal", sage="ceramic", teal="fabric", ochre="leather", olive="paint")
 
 # A person sits upright here: eyes about 30 cm under the ceiling, the door pillar behind the shoulder.
 TOP = 1.74
@@ -262,12 +264,12 @@ for x in (-.62, .62):
 add(box("binn", (.38, -.475, 1.0), (.38, .13, .16), "plum:-1", .03, 2))
 DIAL = Vector((.38, -.408, 1.005))
 add(cyl("dialr", DIAL + Vector((0, -.004, 0)), .066, .012, METAL, "Y", 24))
-add(cyl("dial", DIAL, .058, .012, "cream:1", "Y", 24))
+add(cyl("dial", DIAL, .058, .012, "cream:1@ceramic", "Y", 24))
 for k in range(9):
     a = math.radians(225 - k * 33.75)
     add(box("tick", DIAL + Vector((-math.cos(a) * .047, .007, math.sin(a) * .047)), (.012, .003, .004), "ink", rot=(0, math.degrees(a), 0)))
 for s in (-1, 1):
-    add(cyl("dial2", DIAL + Vector((s * .118, 0, -.01)), .035, .012, "cream:1", "Y", 18))
+    add(cyl("dial2", DIAL + Vector((s * .118, 0, -.01)), .035, .012, "cream:1@ceramic", "Y", 18))
     add(box("nd2", DIAL + Vector((s * .118, .008, -.002)), (.004, .003, .026), "rust", rot=(0, s * 30, 0)))
 
 

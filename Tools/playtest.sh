@@ -1,7 +1,8 @@
 #!/bin/bash
 # Playtest on this machine (needs a test build: Tools/unity.sh BuildTest).
-# Usage: Tools/playtest.sh <output folder> [coop|solo|bench|sweep|drive|road|car|feel|goods|rescue|spawn|steam|steamroom]
+# Usage: Tools/playtest.sh <output folder> [coop|solo|bench|sweep|walk|drive|road|car|feel|goods|rescue|spawn|steam|steamroom]
 #   bench: cost of a frame from fixed views, with pictures. sweep: the same for single graphics settings. Run them alone.
+#   walk: pictures of the waddle, and how little of it the walker's own view feels.
 #   drive: gears, grip, slides, sound and dust; HANDLING lines are measurements to tune by.
 #   road: bumps, puddles, camera movement, and a crash with a passenger.
 #   car: the view from the seats, steady prompts, trunk, flat tyre, wheel change, engine repair.
@@ -23,6 +24,8 @@ if [ $MODE = solo ]; then
 elif [ $MODE = bench ] || [ $MODE = sweep ]; then
   [ $MODE = sweep ] && ARGS="$ARGS -sweep"
   run bench bench 1920 1080; LOGS="$OUT/bench.log"
+elif [ $MODE = walk ]; then
+  ARGS="-nosteam -port 7840"; run walk walk 1280 720; LOGS="$OUT/walk.log"
 elif [ $MODE = drive ]; then
   # five parts side by side, about a minute
   LOGS=; P=7803
@@ -41,6 +44,7 @@ elif [ $MODE = feel ]; then
   # four parts side by side
   LOGS=; P=7830
   for r in engine load loadroad pad; do
+    [ $r = pad ] && sleep 3 # opens last: menus only listen to a gamepad while their window has the focus
     ARGS="-nosteam -port $P"; P=$((P + 1)); run $r $r 1280 720; LOGS="$LOGS $OUT/$r.log"
   done
 elif [ $MODE = goods ]; then

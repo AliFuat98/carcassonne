@@ -118,24 +118,86 @@ namespace Yol
             shotCamera = null;
         }
 
+        /// Pictures of the walk, and how much of it the walker's own view feels.
+        IEnumerator WalkTest()
+        {
+            GameSession.Instance.HostLan();
+            yield return Until(() => Me, 5, "hosting");
+            yield return new WaitForSeconds(1);
+            Transform me = Me.transform, body = Me.Body.transform;
+            // away from the car, along the open side of the road
+            Me.LookAt(me.position + (me.position - Car.transform.position).normalized * 5);
+            foreach (bool sprint in new[] { false, true })
+            {
+                string how = sprint ? "run" : "walk";
+                next.Move = Vector2.up;
+                next.Sprint = sprint;
+                yield return new WaitForSeconds(.8f);
+                Transform head = Find(body, "Head"), hips = Find(body, "Hips");
+                float viewLo = 9, viewHi = -9, headLo = 9, headHi = -9, slide = 0;
+                Vector3 last = Vector3.zero;
+                Transform foot = Find(body, "Foot_L");
+                var slides = new List<float>();
+                for (float end = Time.time + 1.6f; Time.time < end;)
+                {
+                    float view = me.InverseTransformPoint(Camera.main.transform.position).x, h = me.InverseTransformPoint(head.position).x;
+                    (viewLo, viewHi, headLo, headHi) = (Mathf.Min(viewLo, view), Mathf.Max(viewHi, view), Mathf.Min(headLo, h), Mathf.Max(headHi, h));
+                    float low = me.InverseTransformPoint(foot.position).y;
+                    if (last != Vector3.zero && low < .105f) slides.Add((foot.position - last).magnitude / Time.deltaTime);
+                    last = low < .105f ? foot.position : Vector3.zero;
+                    next.Move = Vector2.up;
+                    next.Sprint = sprint;
+                    yield return null;
+                }
+                if (slides.Count > 0) { slides.Sort(); slide = slides[slides.Count / 2]; }
+                Check(headHi - headLo > .04f, $"{how}: the body waddles {(headHi - headLo) * 100:0.0} cm side to side");
+                Check(viewHi - viewLo < .035f, $"{how}: the own view only {(viewHi - viewLo) * 100:0.0} cm");
+                Check(slide < .5f, $"{how}: a foot on the ground stays put (slides {slide:0.00} m/s)");
+                Me.Body.SetOwnerView(false);
+                for (int i = 0; i < 4; i++)
+                {
+                    bool side = i % 2 == 1;
+                    shotCamera = () => (me.TransformPoint(side ? new Vector3(2.4f, 1.0f, .3f) : new Vector3(.3f, 1.1f, 2.5f)), me.TransformPoint(new Vector3(0, .8f, 0)));
+                    for (float end = Time.time + .21f; Time.time < end;) { next.Move = Vector2.up; next.Sprint = sprint; yield return null; }
+                    next.Move = Vector2.up;
+                    next.Sprint = sprint;
+                    yield return Shot($"w_{how}{i}");
+                }
+                shotCamera = null;
+                Me.Body.SetOwnerView(true);
+            }
+            next.Move = Vector2.zero;
+            next.Sprint = false;
+            yield return new WaitForSeconds(.6f);
+            next.Look = new Vector2(0, 60);
+            yield return new WaitForSeconds(.3f);
+            Me.LookAt(me.position + me.forward * .3f);
+            yield return null;
+            yield return Shot("w_down");
+
+            static Transform Find(Transform root, string name) => root.GetComponentsInChildren<Transform>(true).First(t => t.name == name && !t.GetComponent<Renderer>());
+        }
+
         IEnumerator Measure(string what, bool counts)
         {
             var recorders = Counters.Select(c => ProfilerRecorder.StartNew(ProfilerCategory.Render, c.name)).ToArray();
             var (frame, gpu, cpu) = (new List<double>(), new List<double>(), new List<double>());
             var timing = new FrameTiming[1];
+            var counted = Counters.Select(_ => new List<double>()).ToArray();
             float end = Time.realtimeSinceStartup + .8f;
             while (Time.realtimeSinceStartup < end)
             {
                 FrameTimingManager.CaptureFrameTimings();
                 yield return null;
                 frame.Add(Time.unscaledDeltaTime * 1000);
+                for (int i = 0; i < counted.Length; i++) counted[i].Add(recorders[i].LastValue);
                 if (FrameTimingManager.GetLatestTimings(1, timing) == 0) continue;
                 if (timing[0].gpuFrameTime > 0) gpu.Add(timing[0].gpuFrameTime);
                 cpu.Add(Math.Max(timing[0].cpuMainThreadFrameTime, timing[0].cpuRenderThreadFrameTime));
             }
             static double Mid(List<double> l) { if (l.Count == 0) return -1; l.Sort(); return l[l.Count / 2]; }
             string line = $"BENCH {what} gpu {Mid(gpu):0.00} ms, cpu {Mid(cpu):0.00}, frame {Mid(frame):0.00}";
-            if (counts) line += " | " + string.Join(", ", Counters.Select((c, i) => $"{c.label} {recorders[i].LastValue}"));
+            if (counts) line += " | " + string.Join(", ", Counters.Select((c, i) => $"{c.label} {Mid(counted[i]):0}"));
             foreach (var r in recorders) r.Dispose();
             Log(line);
         }

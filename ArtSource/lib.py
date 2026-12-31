@@ -1,7 +1,8 @@
 """Shared helpers for the Blender build scripts.
 
-Every surface colour is a swatch of one atlas (Palette.png) built from the
-"Lost Century" palette by SurrealEmber: https://lospec.com/palette-list/lost-century
+Every colour is a swatch of the "Lost Century" palette by SurrealEmber: https://lospec.com/palette-list/lost-century
+finish() paints it on the vertices, with light and shade along that swatch's own tones, and lays the shared texture
+sheet (textures.py) over it. So one material and two textures dress every solid model.
 
 Blender space: car/character front = -Y, left = +X, up = +Z.
 Unity space after FBX import: (-x, z, -y), so front = +Z, left = -X.
@@ -23,6 +24,8 @@ NAMES = [n for n, _ in PALETTE]
 # Tone rows: negative mixes toward the palette's darkest colour, positive toward its lightest.
 TONES = [-0.62, -0.42, -0.22, 0.0, 0.18, 0.36, 0.54, 0.72]
 BASE_TONE = 3
+# Tiles of the shared texture sheet, in order (see textures.py).
+SURFACES = "flat paint metal wood fabric leather rubber plaster leaves bark rock concrete skin ceramic knit ground".split()
 
 
 def hex_rgb(h):
@@ -40,27 +43,24 @@ def swatch(name, tone=0):
     return c + ((DARK if f < 0 else LIGHT) - c) * abs(f)
 
 
+def shade_of(name, tone):
+    """Like swatch(), for tones in between."""
+    f = float(np.interp(tone, np.arange(-3, 5), TONES))
+    c = hex_rgb(PALETTE[NAMES.index(name)][1])
+    return c + ((DARK if f < 0 else LIGHT) - c) * abs(f)
+
+
 def write_png(path, rgb):
-    """rgb: HxWx3 uint8, first row = top."""
+    """rgb: HxWx3 or HxWx4 uint8, first row = top."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    h, w, _ = rgb.shape
-    raw = np.concatenate([np.zeros((h, 1), np.uint8), rgb.reshape(h, w * 3)], axis=1).tobytes()
+    h, w, n = rgb.shape
+    raw = np.concatenate([np.zeros((h, 1), np.uint8), rgb.reshape(h, w * n)], axis=1).tobytes()
 
     def chunk(t, d):
         return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
     with open(path, "wb") as f:
-        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, {3: 2, 4: 6}[n], 0, 0, 0))
                 + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
-
-
-def write_palette(path):
-    cell = 16
-    img = np.zeros((len(TONES) * cell, len(PALETTE) * cell, 3), np.uint8)
-    for c, n in enumerate(NAMES):
-        for r in range(len(TONES)):
-            y = (len(TONES) - 1 - r) * cell  # tone row 0 sits at v = 0
-            img[y:y + cell, c * cell:(c + 1) * cell] = np.round(swatch(n, r - BASE_TONE)).astype(np.uint8)
-    write_png(path, img)
 
 
 def reset():
@@ -68,15 +68,15 @@ def reset():
 
 
 # --- materials -------------------------------------------------------------
-# While modelling, each face carries a material called "name:tone". finish() turns
-# those into atlas UVs on one shared "Palette" material. Names starting with "!"
-# (Glass, Accent, Glow...) stay as their own material slot.
+# While modelling, each face carries a material called "name:tone" or "name:tone@surface". A colour without a surface
+# gets the one its script chose with style(). finish() turns those into vertex colours and UVs on one shared "Palette"
+# material. "!Accent" takes the player's colour, "!Glow" and "!Tail" shine, "!Glass" is a material of its own.
 def srgb_lin(c):
     c = np.asarray(c) / 255.0
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
-SPECIAL = {"!Glass": ("sage", 2), "!Accent": ("terra", 0), "!Glow": ("cream", 3), "!Tail": ("wine", 1)}
+SPECIAL = {"!Glass": ("sage", 2), "!Accent": ("terra", 0), "!Glow": ("cream", 3), "!Tail": ("wine", -2)}
 
 
 def mat(key):
@@ -84,7 +84,7 @@ def mat(key):
     if m:
         return m
     m = bpy.data.materials.new(key)
-    name, tone = SPECIAL[key] if key.startswith("!") else parse(key)
+    name, tone = SPECIAL[key.partition("@")[0]] if key.startswith("!") else parse(key)
     col = (*srgb_lin(swatch(name, tone)), 1)
     m.diffuse_color = col
     m.use_nodes = True
@@ -99,8 +99,20 @@ def mat(key):
 
 
 def parse(key):
-    n, _, t = key.partition(":")
+    n, _, t = key.partition("@")[0].partition(":")
     return n, int(t or 0)
+
+
+# Size of one texture tile in metres.
+TILE = dict(flat=2, paint=1.7, metal=.6, wood=.8, fabric=.45, leather=.24, rubber=.7, plaster=2.4, leaves=1.25, bark=1.0,
+            rock=1.9, concrete=1.6, skin=.4, ceramic=1, knit=.34, ground=2)
+STYLE = dict(low=None, high=None, reach=.4, shade=1.0, surfaces={})
+
+
+def style(low=None, high=None, reach=.4, shade=1.0, **surfaces):
+    """low, high: heights between which things get lighter, else each object's own. reach: how far away something still
+    darkens a corner. shade: strength of that. Then the surface of each colour: style(rust="paint")."""
+    STYLE.update(low=low, high=high, reach=reach, shade=shade, surfaces=surfaces)
 
 
 def paint(ob, key):
@@ -153,8 +165,10 @@ def apply(ob):
     return ob
 
 
-def box(name, center, size, key, bev=0.0, seg=2, rot=None, taper=None):
-    """taper=(x,y) scales the top face."""
+def box(name, center, size, key, bev=None, seg=2, rot=None, taper=None):
+    """taper=(x,y) scales the top face. Edges are always a little round unless bev is 0 or the box is thin."""
+    if bev is None:
+        bev, seg = (min(.014, min(size) * .16) if min(size) >= .035 else 0), 1
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1)
     for v in bm.verts:
@@ -355,29 +369,14 @@ def smooth(ob, angle=38):
     bm.free()
 
 
-def finish(ob, angle=38, weighted=True):
-    """Bake swatch names into atlas UVs and collapse to the shared material."""
+def finish(ob, angle=38, weighted=True, normals=None):
+    """Soft normals, painted vertex colours and texture coordinates, all on the shared material.
+    normals(positions, normals, keys) may bend the shading of each face corner."""
     me = ob.data
     bm = bmesh.new()
     bm.from_mesh(me)
     bmesh.ops.dissolve_degenerate(bm, dist=1e-4, edges=bm.edges)
     bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
-    uv = bm.loops.layers.uv.verify()
-    keys = [m.name for m in me.materials]
-    out = []
-    for f in bm.faces:
-        k = keys[f.material_index]
-        target = k[1:] if k.startswith("!") else "Palette"
-        if target not in out:
-            out.append(target)
-        name, tone = ("cream", 0) if k.startswith("!") else parse(k)
-        c = ((NAMES.index(name) + .5) / len(NAMES), (BASE_TONE + tone + .5) / len(TONES))
-        for l in f.loops:
-            l[uv].uv = c
-        f.material_index = out.index(target)
-    me.materials.clear()  # also resets polygon indices, so it must precede to_mesh
-    for t in out:
-        me.materials.append(final_mat(t))
     bm.to_mesh(me)
     bm.free()
     smooth(ob, angle)
@@ -385,26 +384,209 @@ def finish(ob, angle=38, weighted=True):
         m = ob.modifiers.new("wn", "WEIGHTED_NORMAL")
         m.keep_sharp, m.weight = True, 80
         apply(ob)
+    if normals:
+        me = ob.data
+        face = np.repeat(column(me.polygons, "material_index", 1, np.int32), column(me.polygons, "loop_total", 1, np.int32))
+        at = column(me.vertices, "co", 3)[column(me.loops, "vertex_index", 1, np.int32)]
+        new = normals(at, column(me.corner_normals, "vector", 3), np.array([m.name for m in me.materials])[face])
+        me.normals_split_custom_set(unit(new).tolist())
+    dress(ob)
     return ob
+
+
+def column(data, prop, width=1, kind=np.float32):
+    a = np.empty(len(data) * width, kind)
+    data.foreach_get(prop, a)
+    return a.reshape(-1, width) if width > 1 else a
+
+
+def unit(v):
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
+
+
+def islands(count, edges):
+    """Number of the loose part each vertex belongs to."""
+    root = list(range(count))
+
+    def find(i):
+        while root[i] != i:
+            root[i] = root[root[i]]
+            i = root[i]
+        return i
+    for a, b in edges.tolist():
+        a, b = find(a), find(b)
+        if a != b:
+            root[a] = b
+    return np.unique([find(i) for i in range(count)], return_inverse=True)[1]
+
+
+def openness(co, tri, points, normals, reach):
+    """Share of the sky each point sees, 0..1, looking no further than reach."""
+    from mathutils.bvhtree import BVHTree
+    tree = BVHTree.FromPolygons(co.tolist(), tri.tolist())
+    rays = []
+    for k in range(20):  # cosine-weighted hemisphere
+        r, a = math.sqrt((k + .5) / 20), k * 2.399963
+        rays.append((r * math.cos(a), r * math.sin(a), math.sqrt(1 - r * r)))
+    side = unit(np.cross(normals, np.where(np.abs(normals[:, 2:]) < .9, [[0, 0, 1.0]], [[1.0, 0, 0]])))
+    up = np.cross(normals, side)
+    out = np.empty(len(points))
+    for i, (p, n, s, u) in enumerate(zip(points, normals, side, up)):
+        light = 0
+        for a, b, c in rays:
+            d = s * a + u * b + n * c
+            _, hn, _, dist = tree.ray_cast(p, d, reach)
+            if hn is not None:
+                # inside another part: only its hidden end lies there, so do not turn it black
+                light += .45 if hn.dot(d) > 0 else (dist / reach) ** 1.5
+            else:
+                light += 1
+        out[i] = light / len(rays)
+    return out
+
+
+def dress(ob):
+    me = ob.data
+    keys = [m.name for m in me.materials]
+    co, vi = column(me.vertices, "co", 3).astype(float), column(me.loops, "vertex_index", 1, np.int32)
+    ln = column(me.corner_normals, "vector", 3).astype(float)
+    start, total = column(me.polygons, "loop_start", 1, np.int32), column(me.polygons, "loop_total", 1, np.int32)
+    slot_, centre = column(me.polygons, "material_index", 1, np.int32), column(me.polygons, "center", 3)
+    fn = column(me.polygons, "normal", 3)
+    face = np.repeat(np.arange(len(total)), total)  # polygons keep their loops in order
+    edges = column(me.edges, "vertices", 2, np.int32)
+    part = islands(len(co), edges)
+
+    # what each material says: colour, tone, surface, flags
+    info = []
+    for k in keys:
+        special = k.startswith("!")
+        base = k.partition("@")[0]
+        name, tone = SPECIAL[base] if special else parse(k)
+        surf = k.partition("@")[2] or STYLE["surfaces"].get(base[1:] if special else name, "flat")
+        info.append((name, tone, SURFACES.index(surf), base))
+
+    # --- light and shade in palette tones ---
+    # paint worn light along rounded edges: points that stick out more than the rest of their part
+    vn = column(me.vertices, "normal", 3).astype(float)
+    d = unit(co[edges[:, 1]] - co[edges[:, 0]])
+    bend, n = np.zeros(len(co)), np.zeros(len(co))
+    for i, s in ((0, 1), (1, -1)):
+        np.add.at(bend, edges[:, i], np.maximum(0, -s * np.sum(d * vn[edges[:, i]], 1)))
+        np.add.at(n, edges[:, i], 1)
+    bend /= np.maximum(n, 1)
+    sharp = np.zeros(len(co), bool)
+    sharp[edges[column(me.edges, "use_edge_sharp", 1, bool)].ravel()] = True
+    usual = (np.bincount(part, bend) / np.bincount(part))[part]
+    t = np.clip((bend - usual * 1.02) / np.maximum(usual * .55, .03), 0, 1) * (bend > .08) * ~sharp
+    edge = (t * t * (3 - 2 * t))[vi]
+
+    # one sample per vertex and normal direction, a little inside its face
+    _, pick, back = np.unique(np.column_stack([vi, np.round(ln * 8).astype(int)]), axis=0, return_index=True, return_inverse=True)
+    back = back.ravel()
+    inside = co[vi] + (centre[face] - co[vi]) * .06 + ln * .004
+    tri = []
+    for a, n in zip(start, total):
+        tri += [(vi[a], vi[a + k], vi[a + k + 1]) for k in range(1, n - 1)]
+    sky = openness(co, np.array(tri), inside[pick], unit(ln[pick]), STYLE["reach"])[back]
+
+    z = co[vi][:, 2] + ob.location.z
+    lo = z.min() if STYLE["low"] is None else STYLE["low"]
+    hi = z.max() if STYLE["high"] is None else STYLE["high"]
+    h = np.clip((z - lo) / max(hi - lo, 1e-3), 0, 1)
+    light = -.62 + 1.0 * h ** .8 - (1 - sky) * 2.1 * STYLE["shade"] + .85 * edge
+
+    rgba = np.zeros((len(vi), 4))
+    uv = np.zeros((len(vi), 2))
+    frames = part_frames(co, part)
+    rel, nrm = np.einsum("ij,ikj->ik", co[vi], frames[part[vi]]), np.einsum("ij,ikj->ik", fn[face], frames[part[vi]])
+    axis = np.argmax(np.abs(nrm) * [.98, 1, 1], 1)
+    flip = np.sign(nrm[np.arange(len(axis)), axis])
+    # looking along the part's short sides the grain runs along its long one
+    u = np.where(axis == 0, rel[:, 1], rel[:, 0])
+    v = np.where(axis == 2, rel[:, 1], rel[:, 2])
+    u = u * np.where(axis == 1, -flip, flip)
+    for m, (name, tone, surf, base) in enumerate(info):
+        w = slot_[face] == m
+        if base == "!Accent":
+            rgba[w, :3] = np.clip(127.5 * (1 + .24 * light[w, None]), 30, 250)
+        else:
+            f = np.interp(np.clip(tone + light[w], -3, 4), np.arange(-3, 5), TONES)[:, None]
+            c = hex_rgb(PALETTE[NAMES.index(name)][1])
+            rgba[w, :3] = c + (np.where(f < 0, DARK, LIGHT) - c) * np.abs(f)
+        rgba[w, 3] = surf + 16 * (base == "!Accent") + 32 * (base in ("!Glow", "!Tail"))
+        shift = part[vi[w]] * .37  # neighbours do not show the same spot
+        uv[w] = np.column_stack([u[w] / TILE[SURFACES[surf]] + shift, v[w] / TILE[SURFACES[surf]] + shift * 1.7])
+
+    for a in list(me.color_attributes):
+        me.color_attributes.remove(a)
+    layer = me.color_attributes.new("Color", "BYTE_COLOR", "CORNER")
+    layer.data.foreach_set("color_srgb", (rgba / 255).astype(np.float32).ravel())
+    if not me.uv_layers:
+        me.uv_layers.new(name="UVMap")
+    me.uv_layers[0].data.foreach_set("uv", uv.astype(np.float32).ravel())
+
+    out = []
+    for *_, base in info:
+        target = "Glass" if base == "!Glass" else "Palette"
+        if target not in out:
+            out.append(target)
+    index = np.array([out.index("Glass" if i[3] == "!Glass" else "Palette") for i in info], np.int32)[slot_]
+    me.materials.clear()
+    for t in out:
+        me.materials.append(final_mat(t))
+    me.polygons.foreach_set("material_index", index)
+    me.update()
+
+
+def part_frames(co, part):
+    """For each loose part three directions, the longest first, so that wood grain and brushed metal run along it."""
+    out = []
+    order = np.argsort(part, kind="stable")
+    for idx in np.split(order, np.cumsum(np.bincount(part))[:-1]):
+        p = co[idx] - co[idx].mean(0)
+        size = np.ptp(p, axis=0)
+        a = np.eye(3)[int(np.argmax(size))]
+        if len(p) > 3:
+            val, vec = np.linalg.eigh(p.T @ p)
+            if val[2] > val[1] * 2.2 and np.abs(vec[:, 2]).max() < .985:  # long and lying askew
+                a = vec[:, 2] * np.sign(vec[np.argmax(np.abs(vec[:, 2])), 2])
+        c = np.eye(3)[2] if abs(a[2]) < .8 else np.eye(3)[1]
+        b = unit(np.cross(c, a))
+        out.append((a, b, np.cross(a, b)))
+    return np.array(out)
 
 
 def final_mat(name):
     m = bpy.data.materials.get(name)
     if m:
         return m
-    if name != "Palette":
-        m = mat("!" + name).copy()
+    if name == "Glass":
+        m = mat("!Glass").copy()
         m.name = name
         return m
+    # Blender only shows the painted colours, with a stand-in for the player's
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
-    t = nt.nodes.new("ShaderNodeTexImage")
-    t.image = bpy.data.images.load(os.path.join(ART, "Palette.png"), check_existing=True)
-    t.interpolation = "Closest"
+    c = nt.nodes.new("ShaderNodeVertexColor")
+    c.layer_name = "Color"
+    accent = nt.nodes.new("ShaderNodeMath")  # surface numbers end at 15, so 16..31 marks the player's parts
+    accent.operation, accent.inputs[1].default_value, accent.inputs[2].default_value = "COMPARE", 23.5 / 255, 7.6 / 255
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    tint = nt.nodes.new("ShaderNodeMix")
+    tint.data_type, tint.blend_type = "RGBA", "MULTIPLY"
+    tint.inputs[0].default_value = 1
+    tint.inputs[7].default_value = (*(srgb_lin(swatch("rust")) * 4.6), 1)
     b = nt.nodes["Principled BSDF"]
     b.inputs["Roughness"].default_value = 0.75
-    nt.links.new(t.outputs["Color"], b.inputs["Base Color"])
+    nt.links.new(c.outputs["Alpha"], accent.inputs[0])
+    nt.links.new(c.outputs["Color"], tint.inputs[6])
+    nt.links.new(accent.outputs[0], mix.inputs[0])
+    nt.links.new(c.outputs["Color"], mix.inputs[6])
+    nt.links.new(tint.outputs[2], mix.inputs[7])
+    nt.links.new(mix.outputs[2], b.inputs["Base Color"])
     return m
 
 
@@ -418,7 +600,7 @@ def export(path, armature=False):
     bpy.ops.export_scene.fbx(
         filepath=path, use_selection=True, object_types={"MESH", "EMPTY", "ARMATURE"},
         apply_scale_options="FBX_SCALE_ALL", axis_forward="-Z", axis_up="Y",
-        bake_space_transform=not armature, mesh_smooth_type="OFF", use_tspace=False,
+        bake_space_transform=not armature, mesh_smooth_type="OFF", use_tspace=False, colors_type="SRGB",
         add_leaf_bones=False, bake_anim=False)
     n = tris(bpy.data.objects)
     print(f"EXPORTED {os.path.basename(path)} tris={n}")

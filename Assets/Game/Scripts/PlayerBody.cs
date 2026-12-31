@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Yol
 {
-    /// Poses the whole character in code: walk cycle, sitting, hands on the wheel, feet on the
+    /// Poses the whole character in code: waddling walk, a belly that swings along, sitting, hands on the wheel, feet on the
     /// pedals and reaching for door handles. Local and remote players run the same code, so what
     /// you see when you look down is what your friends see from outside.
     public class PlayerBody : MonoBehaviour
@@ -28,7 +28,17 @@ namespace Yol
 
         public Vector3 HipsBind => hips.Pos;
 
-        Bone hips, spine, chest, neck, head;
+        [Header("Waddle")]
+        [Tooltip("Degrees the body tips over the foot it stands on, and metres it shifts there")]
+        public float Tip = 7;
+        public float Shift = .035f;
+        [Tooltip("Share of the sideways movement the player's own view follows")]
+        public float ViewFollows = .08f;
+        [Tooltip("The belly on its spring: stiffness, damping, metres per m/s2, furthest swing")]
+        public float BellyStiffness = 210, BellyDamping = 9, BellyWeight = 1.5f, BellyMost = .035f;
+
+        Bone hips, spine, belly, chest, neck, head;
+        Vector3 bellyAt, bellySpeed, hipsBefore, hipsSpeed;
         readonly Limb[] arms = new Limb[2], legs = new Limb[2]; // 0 left, 1 right
         float phase, moveBlend, air, seatPose;
         Vector3 smoothVelocity;
@@ -55,7 +65,7 @@ namespace Yol
         void Bind()
         {
             if (hips != null) return;
-            hips = Get("Hips"); spine = Get("Spine"); chest = Get("Chest"); neck = Get("Neck"); head = Get("Head");
+            hips = Get("Hips"); spine = Get("Spine"); belly = Get("Belly"); chest = Get("Chest"); neck = Get("Neck"); head = Get("Head");
             for (int i = 0; i < 2; i++)
             {
                 string s = i == 0 ? "_L" : "_R";
@@ -138,12 +148,12 @@ namespace Yol
         {
             if (seated)
             {
-                position = transform.TransformPoint(hips.Pos + new Vector3(0, -.24f, .50f));
+                position = transform.TransformPoint(hips.Pos + new Vector3(0, -.24f, .52f));
                 rotation = transform.rotation * Quaternion.Euler(-12, 180, 0);
                 return;
             }
             rotation = chest.T.rotation * Quaternion.Inverse(chest.Rot);
-            position = chest.T.position + rotation * new Vector3(0, -.235f, -.215f);
+            position = chest.T.position + rotation * new Vector3(0, -.245f, -.255f);
         }
 
         /// Eye position in world space for the given look pitch. Leans forward slightly when looking
@@ -151,6 +161,10 @@ namespace Yol
         public Vector3 Eye(float yaw, float pitch)
         {
             Vector3 pivot = head.T.position;
+            // Your own waddle would make you seasick, so the view only follows a little of it.
+            Vector3 local = transform.InverseTransformPoint(pivot);
+            local.x *= Mathf.Lerp(ViewFollows * Options.Motion, 1, seatPose);
+            pivot = transform.TransformPoint(local);
             Quaternion look = transform.rotation * Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(pitch * .75f, 0, 0);
             // Beside a car window the eyes turn on the spot, so the glass and the pillar keep their distance.
             Vector3 eye = EyeFromHead;
@@ -170,7 +184,7 @@ namespace Yol
             downPose = Mathf.MoveTowards(downPose, Down ? 1 : 0, dt * 1.8f);
             float fallen = seated ? 0 : downPose * downPose * (3 - 2 * downPose);
             transform.localRotation = Quaternion.Euler(-88 * fallen, 0, 0);
-            transform.localPosition = new Vector3(0, .14f, .85f) * fallen;
+            transform.localPosition = new Vector3(0, .21f, .78f) * fallen;
             float slump = seated ? downPose : 0;
             if (Down) { yaw = 0; pitch = seated ? 40 * slump : 0; }
             seatPose = seated ? Mathf.SmoothStep(0, 1, seatBlend) : Mathf.MoveTowards(seatPose, 0, dt * 5);
@@ -180,30 +194,53 @@ namespace Yol
             float speed = smoothVelocity.magnitude;
             moveBlend = Mathf.Lerp(moveBlend, Mathf.Clamp01(speed / 1.2f), 1 - Mathf.Exp(-12 * dt));
             air = Mathf.MoveTowards(air, grounded || seated ? 0 : 1, dt * 6);
-            float amp = Mathf.Lerp(.16f, .50f, Mathf.InverseLerp(.4f, 5.2f, speed));
+            float amp = Mathf.Lerp(.12f, .34f, Mathf.InverseLerp(.4f, 5.2f, speed)); // short legs, quick little steps
             phase = Mathf.Repeat(phase + speed / (4 * amp) * dt, 1);
 
             // --- torso ---
             float bob = Mathf.Cos(phase * 4 * Mathf.PI) * .018f * moveBlend;
+            // The left foot carries the body in the first half of the cycle: lean over it, then over the right one.
+            float sway = Mathf.Sin(phase * 2 * Mathf.PI) * moveBlend * (1 - seatPose);
             float breathe = Mathf.Sin(Time.time * 1.7f) * .8f;
-            float drop = (.02f + amp * .11f * moveBlend) * (1 - seatPose) + .02f * air;
+            float drop = (.02f + amp * .17f * moveBlend) * (1 - seatPose) + .02f * air;
             float run = Mathf.InverseLerp(2.8f, 5.2f, speed);
             float twist = Mathf.Sin(phase * 2 * Mathf.PI) * 7 * moveBlend;
-            float lean = run * 9;
-            Quaternion qHips = Quaternion.Euler(Mathf.Lerp(lean * .5f, -4, seatPose), -twist * .6f, 0);
-            Quaternion qSpine = Quaternion.Euler(Mathf.Lerp(lean, -6, seatPose) + 10 * slump, 0, 0);
-            Quaternion qChest = Quaternion.Euler(Mathf.Lerp(lean, -3, seatPose) + 16 * slump + breathe + Mathf.Max(0, pitch) * .06f, twist, 0)
+            float lean = run * 7 - 2 * moveBlend * (1 - run); // walks behind the belly
+            Quaternion tip = Quaternion.Euler(0, 0, sway * Tip * (1 - seatPose));
+            Quaternion qHips = tip * Quaternion.Euler(Mathf.Lerp(lean * .5f, -4, seatPose), -twist * .6f, 0);
+            Quaternion qSpine = tip * Quaternion.Euler(Mathf.Lerp(lean, -6, seatPose) + 10 * slump, 0, 0);
+            Quaternion qChest = Quaternion.Slerp(Quaternion.identity, tip, .7f) * Quaternion.Euler(Mathf.Lerp(lean, -3, seatPose) + 16 * slump + breathe + Mathf.Max(0, pitch) * .06f, twist, 0)
                 * Quaternion.Euler(0, Mathf.Clamp(yaw, -70, 70) * .18f, 0);
             Quaternion qHead = Quaternion.Euler(0, Mathf.Clamp(yaw, -95, 95), 0) * Quaternion.Euler(pitch * .75f, 0, 0);
-            hips.T.position = transform.TransformPoint(hips.Pos + Vector3.up * (bob - drop));
+            hips.T.position = transform.TransformPoint(hips.Pos + new Vector3(-sway * Shift, bob - drop, 0));
             Set(hips, qHips); Set(spine, qSpine); Set(chest, qChest);
             Set(neck, Quaternion.Slerp(qChest, qHead, .5f)); Set(head, qHead);
+            SwingBelly(dt, qSpine);
 
             for (int i = 0; i < 2; i++)
             {
                 PoseLeg(i, dt, amp, car, seat);
                 PoseArm(i, dt, amp, car, seat);
             }
+        }
+
+        /// The belly is a weight on a spring that lags behind the hips: on steps, landings and bumpy roads.
+        void SwingBelly(float dt, Quaternion turn)
+        {
+            if (dt <= 0) return;
+            Vector3 now = (hips.T.position - hipsBefore) / dt, push = transform.InverseTransformDirection(now - hipsSpeed) / dt;
+            // Getting in, being moved or a long frame is no swing.
+            if (now.sqrMagnitude > 60 * 60 || dt > .1f) push = Vector3.zero;
+            (hipsBefore, hipsSpeed) = (hips.T.position, Vector3.Lerp(hipsSpeed, now, 1 - Mathf.Exp(-30 * dt)));
+            push = Vector3.ClampMagnitude(push, 12);
+            for (float left = Mathf.Min(dt, .1f); left > 0; left -= .008f)
+            {
+                float h = Mathf.Min(left, .008f);
+                bellySpeed += (-BellyStiffness * bellyAt - BellyDamping * bellySpeed - push * BellyWeight) * h;
+                bellyAt = Vector3.ClampMagnitude(bellyAt + bellySpeed * h, BellyMost);
+            }
+            Set(belly, turn);
+            belly.T.position = transform.TransformPoint(transform.InverseTransformPoint(spine.T.position) + turn * (belly.Pos - spine.Pos) + bellyAt);
         }
 
         void PoseLeg(int i, float dt, float amp, Car car, int seat)
@@ -223,8 +260,8 @@ namespace Yol
             }
             Vector3 foot = legs[i].End.Pos + (dir * along + Vector3.up * lift) * moveBlend;
             foot += new Vector3(side * .01f, .16f, i == 0 ? .14f : -.10f) * air;
-            Quaternion rot = Quaternion.Euler((tilt * dir.z) * moveBlend + 18 * air, side * 6, 0);
-            Vector3 pole = new Vector3(side * .12f, 0, 1);
+            Quaternion rot = Quaternion.Euler((tilt * dir.z) * moveBlend + 18 * air, side * 17, 0); // toes out like a duck
+            Vector3 pole = new Vector3(side * .34f, 0, 1);
 
             if (seatPose > 0 && car)
             {
@@ -261,9 +298,9 @@ namespace Yol
             float swing = Mathf.Sin((phase + (i == 0 ? .5f : 0)) * 2 * Mathf.PI + 1.2f) * moveBlend;
             float run = Mathf.InverseLerp(2.8f, 5.2f, smoothVelocity.magnitude);
             Vector3 shoulder = transform.InverseTransformPoint(arms[i].Upper.T.position);
-            Vector3 hand = shoulder + new Vector3(side * .085f, Mathf.Lerp(-.505f, -.30f, run) + Mathf.Abs(swing) * .03f, .06f + swing * (.12f + amp * .35f) + run * .20f);
+            Vector3 hand = shoulder + new Vector3(side * .19f, Mathf.Lerp(-.425f, -.26f, run) + Mathf.Abs(swing) * .03f, .05f + swing * (.10f + amp * .35f) + run * .20f); // around the belly
             hand += new Vector3(side * .16f, .16f, .04f) * air;
-            Vector3 finger = Vector3.Slerp(new Vector3(side * .06f, -1, .22f + swing * .3f).normalized, new Vector3(-side * .25f, .35f, 1).normalized, run);
+            Vector3 finger = Vector3.Slerp(new Vector3(side * .30f, -1, .22f + swing * .3f).normalized, new Vector3(-side * .25f, .35f, 1).normalized, run);
             Vector3 palm = new Vector3(-side, 0, -.1f);
             Vector3 pole = new Vector3(side * .35f, -.2f, -1);
 
@@ -273,7 +310,7 @@ namespace Yol
                 if (seat == 0) WheelGrip(car, side, out sp, out sf, out sn);
                 else
                 {
-                    sp = hips.Pos + new Vector3(side * .15f, .255f, .19f);
+                    sp = hips.Pos + new Vector3(side * .16f, .235f, .27f);
                     sf = new Vector3(-side * .15f, .30f, 1).normalized;
                     sn = new Vector3(-side * .15f, -1, .30f).normalized;
                 }
@@ -300,7 +337,7 @@ namespace Yol
             if (bigPose > 0)
             {
                 float g = Mathf.SmoothStep(0, 1, bigPose);
-                Vector3 middle = hips.Pos + (seated ? new Vector3(0, .32f, .27f) : new Vector3(0, .17f, .32f));
+                Vector3 middle = hips.Pos + (seated ? new Vector3(0, .32f, .33f) : new Vector3(0, .17f, .37f));
                 // A wheel is so big that it has to go down and forward for its owner to see where it belongs.
                 if (CarryWidth > .3f) middle += new Vector3(0, -.05f - .16f * Mathf.InverseLerp(5, 40, aimPitch), .05f);
                 hand = Vector3.Lerp(hand, middle + new Vector3(side * CarryWidth, 0, -.05f), g);

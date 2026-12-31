@@ -7,6 +7,8 @@ from lib import *
 
 reset()
 WALL, TRIM, METAL, FLOOR = "cream", "wine", "stone", "taupe:1"
+style(-.4, 4.4, 1.1, cream="plaster", rust="paint", wine="paint", stone="metal", taupe="concrete", ochre="wood", umber="wood", teal="paint",
+      sand="concrete", sage="ceramic", olive="paint", gold="metal", ink="rubber", plum="rubber", moss="flat")
 FONT = bpy.data.fonts.load(os.path.join(ROOT, "Assets", "Game", "UI", "LilitaOne-Regular.ttf"))
 solid, detail = [], []
 add = solid.append
@@ -142,14 +144,14 @@ trim(blob("sunp", (-5.015, 6.05, 1.87), (.006, .10, .10), "rust:1", 2))
 # toilet
 TX, TY = 3.75, 8.22
 bowl = loft("bowl", [[(TX + rx * math.cos(q), TY - .02 + oy + ry * math.sin(q), z) for q in (2 * math.pi * k / 22 for k in range(22))]
-                     for rx, ry, oy, z in ((.12, .19, .06, .06), (.11, .17, .06, .20), (.18, .24, 0, .40), (.195, .26, 0, .455))], "cream:3")
+                     for rx, ry, oy, z in ((.12, .19, .06, .06), (.11, .17, .06, .20), (.18, .24, 0, .40), (.195, .26, 0, .455))], "cream:3@ceramic")
 add(bowl)
 trim(place(revolve("seat", [(-.013, .115), (-.013, .200), (.013, .200), (.013, .115)], "wine", 26, "Z"), (TX, TY - .04, .47)))
 trim(cyl("water", (TX, TY - .04, .462), .125, .006, "sage:1", seg=22))
-add(box("tank", (TX, 8.68, .72), (.44, .20, .42), "cream:3", .03, 2))
+add(box("tank", (TX, 8.68, .72), (.44, .20, .42), "cream:3@ceramic", .03, 2))
 trim(cyl("button", (TX, 8.68, .94), .035, .02, "gold", seg=14))
 trim(cyl("rollh", (TX + .55, 8.79, .85), .055, .11, "cream:4", "X", 20))
-add(box("basin", (4.80, 5.85, .86), (.44, .56, .14), "cream:3", .04, 3))
+add(box("basin", (4.80, 5.85, .86), (.44, .56, .14), "cream:3@ceramic", .04, 3))
 trim(box("basinw", (4.78, 5.85, .932), (.30, .40, .006), "sage:1"))
 trim(tube("faucet", [(4.98, 5.85, .92), (4.98, 5.85, 1.08), (4.86, 5.85, 1.08), (4.86, 5.85, 1.02)], .014, METAL, 8))
 trim(box("mirror", (5.025, 5.85, 1.62), (.02, .55, .75), "sage:3", .006, 1))
@@ -157,12 +159,12 @@ empty("Toilet_0", (TX, TY - .05, .50))
 
 # fountain
 FX, FY = -7.2, 7.2
-add(prism("stone", [(FX - .75, .02)] + [(FX + .75 * math.cos(q), 1.55 + .42 * math.sin(q)) for q in np.linspace(math.pi, 0, 13)] + [(FX + .75, .02)], FY, FY + .38, "stone", "Y"))
+add(prism("stone", [(FX - .75, .02)] + [(FX + .75 * math.cos(q), 1.55 + .42 * math.sin(q)) for q in np.linspace(math.pi, 0, 13)] + [(FX + .75, .02)], FY, FY + .38, "stone@rock", "Y"))
 trim(prism("niche", [(FX - .50, .55)] + [(FX + .50 * math.cos(q), 1.38 + .34 * math.sin(q)) for q in np.linspace(math.pi, 0, 13)] + [(FX + .50, .55)], FY - .02, FY + .02, "teal", "Y"))
 for z in (.80, 1.20):
     trim(box("tile", (FX, FY - .025, z), (.92, .012, .05), "gold:1"))
-trough = box("trough", (FX, FY - .36, .32), (1.35, .72, .56), "stone:1", .04, 2)
-boolean(trough, box("cut", (FX, FY - .36, .52), (1.09, .48, .40), "stone"))
+trough = box("trough", (FX, FY - .36, .32), (1.35, .72, .56), "stone:1@rock", .04, 2)
+boolean(trough, box("cut", (FX, FY - .36, .52), (1.09, .48, .40), "stone@rock"))
 add(trough)
 trim(box("tw", (FX, FY - .36, .505), (1.09, .48, .01), "sage:1"))
 trim(tube("spout", [(FX, FY, 1.02), (FX, FY - .20, 1.02), (FX, FY - .25, .95)], .024, "gold", 10))
