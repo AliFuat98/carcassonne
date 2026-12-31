@@ -21,7 +21,7 @@ namespace Yol
 
         [Header("How it drives")]
         [Tooltip("Power left with a wrecked engine")]
-        public float WeakestEngine = .3f;
+        public float WeakestEngine = .42f;
         public float FlatGrip = .55f, FlatDrag = 420;
         [Tooltip("Degrees the car steers by itself at worst")]
         public float PullDegrees = 3;
@@ -61,15 +61,10 @@ namespace Yol
         /// There is something for the toolbox to do.
         public bool NeedsTools => engine.Value < .98f || Mathf.Abs(pull.Value) > .02f || dents.Value.sqrMagnitude > .001f;
 
-        /// Share of the engine's power that arrives. A sick engine misses a beat now and then.
-        public float Power
-        {
-            get
-            {
-                float p = Mathf.Lerp(WeakestEngine, 1, engine.Value);
-                return engine.Value < Smoking && Mathf.PerlinNoise(Time.time * 2.6f, 3) < .30f + (Smoking - engine.Value) * .3f ? p * .15f : p;
-            }
-        }
+        /// Share of the engine's power that is left.
+        public float Power => Mathf.Lerp(WeakestEngine, 1, engine.Value);
+        /// How often a sick engine misses a beat, see Car.Missing.
+        public float Roughness => engine.Value < Smoking ? .30f + (Smoking - engine.Value) * .3f : 0;
 
         public float Grip(int i) => Flat(i) ? FlatGrip : 1;
 

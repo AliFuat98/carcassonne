@@ -61,7 +61,7 @@
 
 .prompt { position: absolute; left: 0; right: 0; top: 57%; flex-direction: row; justify-content: center; }
 .prompt__box { flex-direction: row; align-items: center; padding: 7px 18px 7px 7px; background-color: var(--panel); border-radius: 10px; }
-.prompt__key { width: 36px; height: 36px; border-radius: 7px; background-color: var(--cream); color: var(--ink-dark); -unity-text-align: middle-center; font-size: 22px; margin: 0; padding: 0; }
+.prompt__key { min-width: 36px; height: 36px; padding: 0 8px; border-radius: 7px; background-color: var(--cream); color: var(--ink-dark); -unity-text-align: middle-center; font-size: 22px; margin: 0; }
 .prompt__text { font-size: 21px; margin: 0 0 0 12px; padding: 0; }
 
 .speed { position: absolute; right: 40px; bottom: 34px; padding: 6px 20px 14px 20px; background-color: var(--panel-soft); border-radius: 12px; }

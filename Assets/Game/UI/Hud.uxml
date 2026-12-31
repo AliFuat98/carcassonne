@@ -69,6 +69,11 @@
                     <ui:Slider name="volume" low-value="0" high-value="100" page-size="10" class="option__slider" />
                     <ui:Label name="volumeValue" class="option__value" />
                 </ui:VisualElement>
+                <ui:VisualElement name="rumbleRow" class="option hidden">
+                    <ui:Label text="Titreşim" class="option__name" />
+                    <ui:Slider name="rumble" low-value="0" high-value="100" page-size="10" class="option__slider" />
+                    <ui:Label name="rumbleValue" class="option__value" />
+                </ui:VisualElement>
                 <ui:VisualElement class="option option--last">
                     <ui:Label text="Kamera hareketi" class="option__name" />
                     <ui:Slider name="motion" low-value="0" high-value="100" page-size="10" class="option__slider" />

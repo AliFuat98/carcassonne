@@ -26,6 +26,12 @@ namespace Yol
         public AudioClip BumpClip, CrashClip, SplashClip;
         [Range(0, 1)] public float BumpVolume = .5f, CrashVolume = .9f, SplashVolume = .45f;
 
+        [Header("Starting and stopping")]
+        public AudioSource Starter;
+        public AudioClip CoughClip;
+        [Range(0, 1)] public float StarterVolume = .32f, CoughVolume = .4f;
+        public Transform Exhaust;
+
         [Header("Dust and water")]
         public ParticleSystem Dust, Water;
 
@@ -33,7 +39,16 @@ namespace Yol
         float load, slip, loose, revs;
         readonly float[] due = new float[2];
         readonly bool[] wet = new bool[Car.Seats];
-        float climb, nextBump, nextSplash;
+        float climb, nextBump, nextSplash, nextCough;
+        EngineState was;
+        bool missed;
+
+        /// 0..1 how much the rear tyres are sliding.
+        public float Slip => slip;
+        /// 0..1 the last thump of the suspension, fading quickly.
+        public float Kick { get; private set; }
+        /// How often the engine has coughed.
+        public int Coughs { get; private set; }
 
         /// How often the suspension has thumped.
         public int Thumps { get; private set; }
@@ -53,6 +68,7 @@ namespace Yol
             if (RoadPath.Instance) loose = Mathf.Lerp(loose, RoadPath.Instance.Looseness(transform.position), 1 - Mathf.Exp(-8 * dt));
 
             bool inside = Player.Local && Player.Local.Car == car;
+            Ignition(dt);
             EngineSound(inside, dt);
             Roll.volume = grounded ? RollVolume * Mathf.Pow(Mathf.InverseLerp(.5f, 24, speed), .7f) : 0;
             Roll.pitch = Mathf.Lerp(.75f, 1.25f, speed / 28) * Mathf.Lerp(1, .85f, loose);
@@ -66,15 +82,57 @@ namespace Yol
             if (onRight) Puff(1, right, speed, dt);
         }
 
+        /// Starter, first puff, coughs, and the shudder when it stops.
+        void Ignition(float dt)
+        {
+            var now = car.Motor;
+            Starter.volume = Mathf.MoveTowards(Starter.volume, now == EngineState.Cranking ? StarterVolume : 0, dt * 5);
+            Starter.pitch = Mathf.Lerp(.86f, 1, car.Damage.Engine);
+            if (now != was)
+            {
+                var driver = car.IsSpawned ? car.Occupant(0) : null;
+                if (now == EngineState.Cranking && driver) driver.Body.Reach(car.Key, 1);
+                else if (now == EngineState.Running && was == EngineState.Cranking) Cough(.55f, 9);
+                else if (now == EngineState.Off) Cough(car.Fuel <= 0 || Mathf.Abs(car.ForwardSpeed) > 1 ? 1 : .35f, 4);
+                was = now;
+            }
+            bool miss = car.Missing;
+            if (miss && !missed && Time.time > nextCough) Cough(Random.Range(.35f, .7f), 3);
+            missed = miss;
+        }
+
+        void Cough(float strength, int puffs)
+        {
+            nextCough = Time.time + .35f;
+            Coughs++;
+            Hits.PlayOneShot(CoughClip, CoughVolume * strength);
+            for (; puffs > 0; puffs--)
+            {
+                Color c = Palette.Tone(Palette.Taupe, Random.Range(0, 3));
+                c.a = .55f;
+                Dust.Emit(new ParticleSystem.EmitParams
+                {
+                    position = Exhaust.position + Random.insideUnitSphere * .05f,
+                    velocity = car.Velocity * .4f - transform.forward * Random.Range(.6f, 2) + Vector3.up * Random.Range(.1f, .5f) + Random.insideUnitSphere * .2f,
+                    startSize = Random.Range(.25f, .6f),
+                    startLifetime = Random.Range(.6f, 1.5f),
+                    startColor = c,
+                    rotation = Random.Range(0, 360)
+                }, 1);
+            }
+        }
+
         /// The suspension thumps when the ground kicks the car upwards.
         void Bumps(float dt, float speed)
         {
+            Kick = Mathf.MoveTowards(Kick, 0, dt * 5);
             float up = Vector3.Dot(car.Velocity, transform.up), kick = up - climb;
             climb = Mathf.Lerp(climb, up, 1 - Mathf.Exp(-12 * dt));
             if (kick < .22f || speed < 2 || Time.time < nextBump) return;
             nextBump = Time.time + .18f;
             Thumps++;
             float strength = Mathf.InverseLerp(.22f, 1.2f, kick);
+            Kick = Mathf.Max(Kick, .25f + .75f * strength);
             Hits.PlayOneShot(BumpClip, BumpVolume * Mathf.Lerp(.15f, 1, strength));
         }
 

@@ -1,9 +1,10 @@
 #!/bin/bash
 # Playtest on this machine (needs a test build: Tools/unity.sh BuildTest).
-# Usage: Tools/playtest.sh <output folder> [coop|solo|drive|road|car|goods|rescue|spawn|steam|steamroom]
+# Usage: Tools/playtest.sh <output folder> [coop|solo|drive|road|car|feel|goods|rescue|spawn|steam|steamroom]
 #   drive: gears, grip, slides, sound and dust; HANDLING lines are measurements to tune by.
 #   road: bumps, puddles, camera movement, and a crash with a passenger.
 #   car: the view from the seats, steady prompts, trunk, flat tyre, wheel change, engine repair.
+#   feel: starting and stalling, a full car, a made-up gamepad.
 #   goods: one player uses every item, the station and the jerrycan. rescue: two players help each other.
 #   goods and rescue use their own ports, so they can run next to the others.
 #   steam: the coop test over Steam's sockets. steamroom: opens a real Steam room. Both need Steam running.
@@ -32,6 +33,12 @@ elif [ $MODE = car ]; then
   ARGS="-nosteam -port 7820"; run views views 1280 720
   ARGS="-nosteam -port 7821"; run repair repair 1280 720; run repairjoin repairjoin 960 540
   LOGS="$OUT/views.log $OUT/repair.log $OUT/repairjoin.log"
+elif [ $MODE = feel ]; then
+  # four parts side by side
+  LOGS=; P=7830
+  for r in engine load loadroad pad; do
+    ARGS="-nosteam -port $P"; P=$((P + 1)); run $r $r 1280 720; LOGS="$LOGS $OUT/$r.log"
+  done
 elif [ $MODE = goods ]; then
   ARGS="-nosteam -port 7801"; run goods goods 1920 1080; LOGS="$OUT/goods.log"
 elif [ $MODE = rescue ]; then

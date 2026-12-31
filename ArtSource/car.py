@@ -304,7 +304,16 @@ for s in (-1, 1):
 SW = Vector((.38, -.235, .985))
 AX = Vector((0, math.cos(math.radians(30)), math.sin(math.radians(30))))
 add(tube("column", [SW - AX * .02, SW - AX * .32], .028, "ink", 10))
+KEY = SW - AX * .13 + Vector((-.030, 0, 0))  # ignition lock on the right of the column
+add(cyl("lock", KEY, .015, .034, METAL, "X", 14, .002))
+add(tube("exhaust", [(-.48, 1.55, .30), (-.48, 1.98, .30), (-.48, 2.12, .285)], .026, "taupe:-1", 10))
+add(tube("exhausti", [(-.48, 2.10, .2862), (-.48, 2.123, .2846)], .020, "ink", 10))
 finish(join("Body", body))
+
+# the key turns about the lock, bow in brass so the driver finds it
+k = KEY + Vector((-.017, 0, 0))
+finish(join("Key", [box("blade", k + Vector((-.010, 0, 0)), (.022, .003, .010), METAL),
+                    cyl("bow", k + Vector((-.033, 0, 0)), .015, .005, "gold", "Y", 16)], k))
 
 # steering wheel: built flat, then tilted toward the driver
 rim = revolve("rim", [(.013 * math.cos(a), .178 + .013 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 9)[:-1]], "ink", 36, "Z")
@@ -340,6 +349,7 @@ for i, (x, y) in enumerate(SEATS):
     s = 1 if x > 0 else -1
     empty(f"HandleOut_{i}", (s * .87, (SPLIT if i < 2 else 1.07) - .13, .90))
 empty("FuelCap", (.86, 1.86, .83))
+empty("Exhaust", (-.48, 2.15, .285))
 empty("PedalGas", (.28, -.585, .53))
 empty("PedalBrake", (.38, -.585, .53))
 

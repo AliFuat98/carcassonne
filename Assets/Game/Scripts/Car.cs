@@ -21,6 +21,8 @@ namespace Yol
         public Collider[] BodyColliders;
         public Transform SteeringWheel, Needle, PedalGas, PedalBrake;
         public Transform FuelCap, Tailgate, TailgateHandle;
+        /// The ignition key, turning about its own x axis.
+        public Transform Key;
         /// Brake drums, seen while a wheel is off.
         public GameObject[] Hubs;
         /// Places in the luggage space, see TrunkSlot.
@@ -55,10 +57,20 @@ namespace Yol
         [Tooltip("m/s where the help starts to fade and where it is weakest")]
         public Vector2 HelpFades = new(18, 27);
 
+        [Header("Starting")]
+        [Tooltip("Seconds on the starter with a healthy and with a wrecked engine")]
+        public Vector2 CrankSeconds = new(.9f, 2.6f);
+        [Tooltip("How hard the engine rocks the car while it starts, coughs and stops, Nm")]
+        public float Shudder = 4200;
+        [Tooltip("Speed lost in a crash, m/s, that kills the engine")]
+        public float StallsAt = 8;
+
         [Header("Fuel (litres)")]
         public float Tank = 40;
         public float StartFuel = 22;
-        public float LitresPerKm = 9, LitresPerMinuteOfGas = .6f;
+        public float LitresPerKm = 9, LitresPerMinuteOfGas = .6f, LitresPerMinuteIdle = .1f;
+        [Tooltip("The engine coughs from here on down")]
+        public float LastLitres = 1.5f;
 
         readonly NetworkVariable<byte> doorBits = new();
         readonly NetworkVariable<float> fuel = new();
@@ -69,6 +81,10 @@ namespace Yol
         Vector2 input;
         bool handbrake, reverse;
         float steer, shownSteer, ownRearSpeed;
+        EngineState motor;
+        float cranked, shudder, keyPose;
+        bool gasHeld = true, missed;
+        Quaternion keyRest;
         const int TailgateBit = 1 << Seats;
         const float WheelRadius = .34f, FlatRadius = .27f, Hang = .035f; // a lifted wheel hangs this much lower
         readonly float[] spin = new float[Seats];
@@ -85,6 +101,8 @@ namespace Yol
         static int groundMask;
 
         public CarDamage Damage { get; private set; }
+        public CarLoad Load { get; private set; }
+        public CarEffects Effects { get; private set; }
         /// Everything on this car the crosshair can hit.
         public Interactable[] Spots { get; private set; }
 
@@ -95,6 +113,21 @@ namespace Yol
         /// Drives the steering wheel and feet on every client.
         public Vector3 Controls => Simulating ? new Vector3(shownSteer, Throttle, Brake) : sync.Controls;
         public float Rpm => Simulating ? Engine.Rpm : sync.Rpm;
+        public EngineState Motor => Simulating ? motor : sync.Motor;
+
+        /// The engine skips a beat right now: almost no fuel left, or badly damaged. Everyone reads this from the
+        /// shared clock, so the jerk and the cough come together.
+        public bool Missing
+        {
+            get
+            {
+                if (!IsSpawned || Motor != EngineState.Running) return false;
+                float rough = Damage.Roughness;
+                if (Fuel < LastLitres) rough = Mathf.Max(rough, Mathf.Lerp(.48f, .34f, Fuel / LastLitres));
+                return rough > 0 && Mathf.PerlinNoise((float)(NetworkManager.ServerTime.Time % 4096) * 2.6f, 3) < rough;
+            }
+        }
+
         /// Speed of the rear tyres' tread: above ForwardSpeed in a wheelspin, 0 with the handbrake on.
         public float RearSpeed => Simulating ? ownRearSpeed : sync.RearSpeed;
         /// Sideways speed of the rear axle.
@@ -177,6 +210,9 @@ namespace Yol
             body = GetComponent<Rigidbody>();
             sync = GetComponent<CarSync>();
             Damage = GetComponent<CarDamage>();
+            Effects = GetComponent<CarEffects>();
+            Load = GetComponent<CarLoad>();
+            keyRest = Key.localRotation;
             Spots = GetComponentsInChildren<Interactable>(true);
             tailgateRest = Tailgate.localRotation;
             // Fixed values: swinging door triggers must not shift the balance.
@@ -186,6 +222,7 @@ namespace Yol
             body.inertiaTensor = new Vector3(1900, 2100, 750);
             body.inertiaTensorRotation = Quaternion.identity;
             body.isKinematic = true;
+            Load.Begin();
             for (int i = 0; i < Seats; i++)
             {
                 doorRest[i] = Doors[i].localRotation;
@@ -216,6 +253,8 @@ namespace Yol
             body.isKinematic = !simulate;
             body.interpolation = simulate ? RigidbodyInterpolation.Interpolate : RigidbodyInterpolation.None;
             input = Vector2.zero;
+            motor = EngineState.Off;
+            gasHeld = true;
             if (!simulate) return;
             reverse = false;
             Engine.Match(RoadRpm(sync.Velocity.magnitude), sync.Rpm);
@@ -244,8 +283,8 @@ namespace Yol
 
         void Update()
         {
-            if (!IsSpawned || !IsServer || exactFuel <= 0 || !Occupant(0)) return;
-            exactFuel = Mathf.Max(0, exactFuel - Time.deltaTime * (Mathf.Abs(ForwardSpeed) / 1000 * LitresPerKm + Controls.y / 60 * LitresPerMinuteOfGas));
+            if (!IsSpawned || !IsServer || exactFuel <= 0 || Motor != EngineState.Running) return;
+            exactFuel = Mathf.Max(0, exactFuel - Time.deltaTime * (Mathf.Abs(ForwardSpeed) / 1000 * LitresPerKm + (Controls.y * LitresPerMinuteOfGas + LitresPerMinuteIdle) / 60));
             if (exactFuel <= 0 || fuel.Value - exactFuel > .05f) fuel.Value = exactFuel;
         }
 
@@ -256,10 +295,56 @@ namespace Yol
 
         // --- driving (owner) -------------------------------------------------------------
 
-        public void Drive(Vector2 move, bool brake)
+        public void Drive(Vector2 move, bool brake, bool key = false)
         {
             input = move;
             handbrake = brake;
+            // Stepping on the gas starts the engine too, so nobody gets stuck looking for the key.
+            bool gas = Mathf.Abs(move.y) > .1f, stepped = gas && !gasHeld && (move.y > 0 || Mathf.Abs(ForwardSpeed) < 1);
+            gasHeld = gas;
+            if (motor == EngineState.Off && (key || stepped))
+            {
+                motor = EngineState.Cranking;
+                cranked = 0;
+            }
+            else if (motor == EngineState.Running && key) Stall();
+        }
+
+        /// The engine stops: key, crash or empty tank. On the driver's computer.
+        public void Stall()
+        {
+            if (!Simulating || motor != EngineState.Running) return;
+            motor = EngineState.Off;
+            shudder = 1;
+        }
+
+        void Ignite(bool driven, float dt)
+        {
+            if (!driven)
+            {
+                Stall();
+                motor = EngineState.Off;
+                gasHeld = true;
+            }
+            else if (motor == EngineState.Cranking)
+            {
+                shudder = .8f;
+                cranked += dt;
+                if (cranked >= Mathf.Lerp(CrankSeconds.y, CrankSeconds.x, Damage.Engine))
+                {
+                    motor = Fuel > 0 ? EngineState.Running : EngineState.Off;
+                    shudder = 1;
+                    if (Fuel > 0) Engine.Catch();
+                }
+            }
+            else if (Fuel <= 0) Stall();
+
+            bool miss = Missing;
+            if (miss && !missed) shudder = Mathf.Max(shudder, .7f);
+            missed = miss;
+            if (shudder <= 0) return;
+            body.AddTorque(transform.forward * (Shudder * shudder * Mathf.Sin(Time.fixedTime * 6.5f * 2 * Mathf.PI)));
+            shudder = Mathf.MoveTowards(shudder, 0, dt * 2);
         }
 
         public void Recover()
@@ -277,18 +362,20 @@ namespace Yol
             if (!driven) { input = Vector2.zero; handbrake = true; }
 
             float dt = Time.fixedDeltaTime;
+            Ignite(driven, dt);
             float speed = ForwardSpeed;
             float gas = input.y;
             if (gas < 0 && speed < 1) reverse = true;
             else if (gas > 0 && speed > -1 || gas == 0 && speed > 1) reverse = false;
             bool braking = gas < 0 && !reverse || gas > 0 && reverse;
-            bool running = driven && Fuel > 0, lifted = JackedWheel >= 0;
+            bool running = motor == EngineState.Running, lifted = JackedWheel >= 0;
             Throttle = Pedal(Throttle, braking || !running ? 0 : Mathf.Abs(gas), GasRate, dt);
             Brake = Pedal(Brake, braking ? Mathf.Abs(gas) : 0, BrakeRate, dt);
 
             float wheelRpm = (Mathf.Abs(Wheels[2].rpm) + Mathf.Abs(Wheels[3].rpm)) / 2;
-            float torque = lifted ? 0 : Engine.Step(Throttle, reverse, running, RoadRpm(Mathf.Abs(speed)), wheelRpm, dt) / 2 * Damage.Power;
-            float engineDrag = Engine.Drag(Throttle) / 2;
+            float torque = Engine.Step(Throttle, reverse, motor, RoadRpm(Mathf.Abs(speed)), wheelRpm, dt) / 2 * Damage.Power * (missed ? .3f : 1);
+            if (lifted) torque = 0;
+            float engineDrag = Engine.Drag(Throttle) / 2, loaded = Load.Grip;
 
             float help = 1 - .75f * Mathf.InverseLerp(HelpFades.x, HelpFades.y, Mathf.Abs(speed));
             float slide = SlideAngle();
@@ -301,7 +388,7 @@ namespace Yol
                 var w = Wheels[i];
                 bool grounded = w.GetGroundHit(out var hit);
                 float loose = grounded && RoadPath.Instance ? RoadPath.Instance.Looseness(hit.point) : 0;
-                float forward = Mathf.Lerp(GripForward.x, GripForward.y, loose) * Damage.Grip(i);
+                float forward = Mathf.Lerp(GripForward.x, GripForward.y, loose) * Damage.Grip(i) * loaded;
                 w.radius = Mathf.MoveTowards(w.radius, i == JackedWheel ? WheelRadius + JackLift : Damage.Flat(i) ? FlatRadius : WheelRadius, dt * .12f);
 
                 // Any brakeTorque at all locks a WheelCollider, so it only holds the car still. Slowing down is
@@ -313,7 +400,7 @@ namespace Yol
                 w.motorTorque = locked ? 0 : (front ? 0 : torque) - slow * Mathf.Clamp(speed * 2, -1, 1);
                 w.brakeTorque = locked || Throttle == 0 && Mathf.Abs(speed) < .3f ? BrakeTorque * 2 : 0;
 
-                float side = Mathf.Lerp(front ? GripFront.x : GripRear.x, front ? GripFront.y : GripRear.y, loose) * Damage.Grip(i);
+                float side = Mathf.Lerp(front ? GripFront.x : GripRear.x, front ? GripFront.y : GripRear.y, loose) * Damage.Grip(i) * loaded;
                 if (!front && driven)
                 {
                     float used = grounded ? Mathf.Clamp01(Mathf.Abs(torque) / Mathf.Max(1, grip)) : 0;
@@ -406,6 +493,8 @@ namespace Yol
             float smoothSteer = Mathf.Lerp(SteeringWheelAngle, ctl.x * 110, 1 - Mathf.Exp(-14 * dt));
             SteeringWheelAngle = smoothSteer;
             SteeringWheel.localRotation = Quaternion.AngleAxis(smoothSteer, SteeringAxis) * steeringRest;
+            keyPose = Mathf.MoveTowards(keyPose, Motor == EngineState.Cranking ? 85 : Motor == EngineState.Running ? 50 : 0, dt * 260);
+            Key.localRotation = Quaternion.Euler(keyPose, 0, 0) * keyRest;
             float kmh = Mathf.Abs(speed) * 3.6f;
             Needle.localRotation = Quaternion.Euler(0, 0, 135 - 270 * Mathf.Clamp01(kmh / 120)) * needleRest;
 

@@ -3,6 +3,9 @@ using UnityEngine;
 
 namespace Yol
 {
+    /// Cranking: the starter turns it, it does not run yet.
+    public enum EngineState : byte { Off, Cranking, Running }
+
     /// Engine and automatic gearbox. Turns the gas pedal into torque on the driven axle.
     [Serializable]
     public class Engine
@@ -22,12 +25,16 @@ namespace Yol
         public float Rpm { get; private set; }
 
         const float ShiftPause = .7f; // between two gear changes
-        float sinceShift = 10, demand;
+        const float StarterRpm = 230;
+        float sinceShift = 10, demand, flare;
 
         float Ratio(int gear) => (gear < 0 ? ReverseGear : Gears[gear - 1]) * FinalDrive;
 
         /// Slowing torque on the driven axle.
         public float Drag(float throttle) => Braking * Ratio(Gear) * (1 - throttle);
+
+        /// The moment it starts running: the revs jump up and settle.
+        public void Catch() => flare = 1;
 
         /// Continues at speed when another player takes the wheel.
         public void Match(float roadRpm, float rpm)
@@ -41,9 +48,11 @@ namespace Yol
 
         /// roadRpm: wheel speed the car's motion asks for. wheelRpm: what the driven wheels really do.
         /// Returns torque on the driven axle, negative in reverse.
-        public float Step(float throttle, bool reverse, bool running, float roadRpm, float wheelRpm, float dt)
+        public float Step(float throttle, bool reverse, EngineState state, float roadRpm, float wheelRpm, float dt)
         {
+            bool running = state == EngineState.Running;
             sinceShift += dt;
+            flare = Mathf.MoveTowards(flare, 0, dt * 1.4f);
             // Shifts follow the average pedal position, so tapping W does not hunt between gears.
             demand = Mathf.Lerp(demand, throttle, 1 - Mathf.Exp(-2 * dt));
             if (reverse != Gear < 0)
@@ -64,7 +73,7 @@ namespace Yol
             bool shifting = sinceShift < ShiftSeconds;
             // Below idle speed the clutch slips and lets the engine rev up a little.
             float wheels = (shifting ? roadRpm : wheelRpm) * ratio;
-            float target = running ? Mathf.Max(wheels, Idle + (shifting ? 0 : throttle * 1100)) : 0;
+            float target = running ? Mathf.Max(wheels, Idle + flare * 900 + (shifting ? 0 : throttle * 1100)) : state == EngineState.Cranking ? StarterRpm : 0;
             Rpm = Mathf.Lerp(Rpm, Mathf.Min(target, Redline * 1.06f), 1 - Mathf.Exp(-(running ? 14 : 3) * dt));
 
             if (!running || shifting) return 0;

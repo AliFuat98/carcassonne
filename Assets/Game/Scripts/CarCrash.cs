@@ -74,6 +74,7 @@ namespace Yol
             var me = Player.Local;
             if (me && me.Car == car) me.Feel.Hit(Mathf.Lerp(.25f, 1, strength));
             if (IsServer) car.Damage.ServerHit(lost, at);
+            if (lost > car.StallsAt) car.Stall();
             if (lost < DropsThings) return;
             if (IsServer && car.TrunkOpen) ServerSpill();
             foreach (var p in Player.All)

@@ -21,6 +21,9 @@ namespace Yol
 
         public static Station Instance { get; private set; }
 
+        /// In the trunk at the start, with its place there: what gets you out of trouble once.
+        public static readonly (ItemKind kind, int slot)[] Luggage = { (ItemKind.Wheel, 0), (ItemKind.Jerrycan, 2), (ItemKind.Jack, 4), (ItemKind.Tools, 5) };
+
         public Item ItemPrefab;
         public Goods[] Stock;
         public Transform Rest;
@@ -41,12 +44,8 @@ namespace Yol
                 opened = true;
                 foreach (var g in Stock) Put(g);
                 var car = GameSession.Cars[0];
-                // The luggage: what gets you out of trouble once.
-                foreach (var kind in new[] { ItemKind.Wheel, ItemKind.Jerrycan, ItemKind.Jack, ItemKind.Tools })
-                {
-                    int slot = car.FreeTrunkSlot(kind);
-                    Item.ServerSpawn(ItemPrefab, kind, car.TrunkSlot(slot).position, car.TrunkSlot(slot).rotation).ServerPut(ItemWhere.OnCar, car.NetworkObjectId, slot);
-                }
+                foreach (var (kind, slot) in Luggage)
+                    Item.ServerSpawn(ItemPrefab, kind, car.TrunkSlots[slot].position, car.TrunkSlots[slot].rotation).ServerPut(ItemWhere.OnCar, car.NetworkObjectId, slot);
                 return;
             }
             foreach (var g in Stock)

@@ -108,3 +108,18 @@ once("Crash", 1.1, [(1, .10, 58), (.7, .09, (260, 1.0)), (.35, .16, (620, .8)), 
 once("Splash", .9, [(1, .20, (520, 1.0)), (.5, .30, (950, .7)), (.4, .10, (150, .8))], .11)
 
 once("Burst", .8, [(1, .05, (420, 1.0)), (.8, .10, 74), (.35, .30, (700, .7))], .13)
+
+
+def starter():
+    """The starter motor turning the engine over: a dull whirr that labours at every compression."""
+    n = RATE                                     # one second
+    t = np.arange(n) / RATE
+    push = np.sin(2 * math.pi * 8 * t)           # four cylinders at 240 rpm
+    whirr = sum(np.sin(2 * math.pi * 88 * k * t + .9 * push / 8 * k + k) * a for k, a in ((1, 1), (2, .55), (3, .30), (4, .14), (5, .06)))
+    air = shape(rng.normal(0, 1, n), lambda f: bump(f, 240, .9))
+    thud = np.maximum(0, push) ** 3 * np.sin(2 * math.pi * 48 * t)
+    save("Starter", (whirr / whirr.std() + .35 * air / air.std()) * (.62 + .38 * push) + 1.1 * thud, .13)
+
+
+starter()
+once("Cough", .42, [(1, .055, 66), (.55, .07, (170, .9)), (.30, .05, 122), (.12, .06, (430, .7))], .12)

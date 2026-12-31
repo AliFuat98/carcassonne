@@ -226,7 +226,7 @@ namespace Yol
                 GetComponent<NetworkTransform>().Teleport(wake, transform.rotation, transform.localScale);
                 camBlend = 1;
             }
-            var f = GameInput.Read();
+            var f = GameInput.Read(Car && SeatIndex == 0);
             if (Down) f = new InputFrame { Look = f.Look };
             yaw += f.Look.x;
             pitch = Mathf.Clamp(pitch - f.Look.y, -80, Car ? 72 : 84);
@@ -235,7 +235,7 @@ namespace Yol
                 yaw = Mathf.Clamp(yaw, -125, 125);
                 if (SeatIndex == 0 && Car.IsOwner)
                 {
-                    Car.Drive(f.Move, f.Handbrake);
+                    Car.Drive(f.Move, f.Handbrake, f.Engine);
                     if (f.Recover) Car.Recover();
                 }
             }

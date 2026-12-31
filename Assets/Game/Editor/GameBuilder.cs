@@ -249,7 +249,7 @@ namespace Yol.EditorTools
         // --- sounds ------------------------------------------------------------------------------------------
 
         /// Sound name and, for the engine, the rpm it plays at. ArtSource/sounds.py makes them.
-        static readonly (string name, float rpm)[] CarSounds = { ("Engine_Low", 1000), ("Engine_Mid", 2300), ("Engine_High", 4000), ("Roll", 0), ("Skid", 0), ("Bump", 0), ("Crash", 0), ("Splash", 0), ("Burst", 0) };
+        static readonly (string name, float rpm)[] CarSounds = { ("Engine_Low", 1000), ("Engine_Mid", 2300), ("Engine_High", 4000), ("Roll", 0), ("Skid", 0), ("Bump", 0), ("Crash", 0), ("Splash", 0), ("Burst", 0), ("Starter", 0), ("Cough", 0) };
 
         static void Sounds()
         {
@@ -415,6 +415,7 @@ namespace Yol.EditorTools
             no.AutoObjectParentSync = false;
             root.AddComponent<CarSync>();
             var car = root.AddComponent<Car>();
+            root.AddComponent<CarLoad>();
 
             var slide = Mat<PhysicsMaterial>("CarBody.physicMaterial");
             slide.dynamicFriction = slide.staticFriction = .25f;
@@ -471,6 +472,7 @@ namespace Yol.EditorTools
             car.PedalGas = Find(model, "PedalGas");
             car.PedalBrake = Find(model, "PedalBrake");
             car.FuelCap = Find(model, "FuelCap");
+            car.Key = Find(model, "Key");
             Spot(root.transform, InteractKind.FuelCap, car.FuelCap.position, .16f).Car = car;
             Spot(root.transform, InteractKind.Hood, new Vector3(0, .95f, 1.65f), .55f).Car = car;
 
@@ -501,6 +503,9 @@ namespace Yol.EditorTools
             var engine = Anchor(root.transform, "EngineSound", new Vector3(0, .7f, 1.4f));
             fx.EngineLoops = CarSounds.Where(s => s.rpm > 0).Select(s => Loop(engine, s.name)).ToArray();
             fx.LoopRpm = CarSounds.Where(s => s.rpm > 0).Select(s => s.rpm).ToArray();
+            fx.Starter = Loop(engine, "Starter");
+            fx.CoughClip = Clip("Cough");
+            fx.Exhaust = Find(root, "Exhaust");
             fx.Muffler = engine.gameObject.AddComponent<AudioLowPassFilter>();
             var tyres = Anchor(root.transform, "RollSound", new Vector3(0, .2f, 0));
             fx.Roll = Loop(tyres, "Roll");
@@ -868,6 +873,7 @@ namespace Yol.EditorTools
             ui.panelSettings = panel;
             ui.visualTreeAsset = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(Root + "UI/Hud.uxml");
             var hud = ui.gameObject.AddComponent<Hud>();
+            ui.gameObject.AddComponent<Rumble>();
             hud.Icons = Icons();
             hud.Post = volume;
             if (!panel.themeStyleSheet || !ui.visualTreeAsset) throw new Exception("UI assets missing");

@@ -4,6 +4,8 @@ using System.Collections;
 using System.IO;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace Yol
 {
@@ -48,7 +50,7 @@ namespace Yol
         InputFrame Take()
         {
             var f = next;
-            next.Interact = next.Jump = next.Recover = next.Use = next.Drop = next.DropBag = false;
+            next.Interact = next.Jump = next.Recover = next.Use = next.Drop = next.DropBag = next.Engine = false;
             next.Slot = 0;
             next.Look = Vector2.zero;
             return f;
@@ -144,6 +146,16 @@ namespace Yol
             yield return Use(() => DoorPanel(seat), "Kapıyı kapat");
             if (photos) { yield return new WaitForSeconds(.2f); yield return Shot($"s{seat}_2_close"); }
             yield return Until(() => !Car.IsDoorOpen(seat), 2, "door closed from inside");
+            if (seat == 0) yield return StartEngine();
+        }
+
+        IEnumerator StartEngine()
+        {
+            if (Car.Motor == EngineState.Running) yield break;
+            yield return Until(() => Car.IsOwner, 2, "has the car");
+            next.Engine = true;
+            yield return Until(() => Car.Motor == EngineState.Running, 5, "engine started");
+            yield return new WaitForSeconds(.8f);
         }
 
         IEnumerator GetOut(int seat)
@@ -217,6 +229,10 @@ namespace Yol
             if (role == "solo") { yield return Solo(); Finish(); yield break; }
             if (role == "road") { yield return RoadTest(); Finish(); yield break; }
             if (role == "views") { yield return ViewsTest(); Finish(); yield break; }
+            if (role == "engine") { yield return EngineTest(); Finish(); yield break; }
+            if (role is "load" or "loadroad") { yield return LoadTest(role == "loadroad"); Finish(); yield break; }
+            // padreal leaves the real mouse and keyboard on
+            if (role is "pad" or "padreal") { yield return PadTest(); Finish(); yield break; }
             if (role is "repair" or "repairjoin") { yield return RepairTest(role == "repair"); Finish(); yield break; }
             if (role is "crash" or "crashjoin") { yield return CrashTest(role == "crash"); Finish(); yield break; }
             if (role.StartsWith("drive")) { yield return DriveTest(); Finish(); yield break; }
@@ -258,7 +274,9 @@ namespace Yol
             else
             {
                 Check(!Car.IsOwner, "passenger does not own the car");
+                yield return Until(() => Car.Motor == EngineState.Running && Car.Rpm > 700, 8, "engine runs here too");
                 yield return Until(() => Car.Velocity.magnitude > 4, 8, "car moving here too");
+                Check(Mathf.Abs(Car.Load.Extra - 3 * Car.Load.Person) < 12, $"four people weigh {Car.Load.Extra:0} kg more than one");
                 if (me == 1) Me.LookAt(Car.SeatAnchors[0].position + Vector3.up * .62f);
                 else if (me == 2) Me.LookAt(Car.SeatAnchors[1].position + Vector3.up * .55f);
                 else Me.LookAt(Car.SeatAnchors[3].position + Car.transform.forward * .45f);
@@ -773,7 +791,7 @@ namespace Yol
             float t0 = Time.time, slide = 0, loose = 0, top = 0, slowest = 0;
             int gear = Car.Engine.Gear, frames = 0;
             var passed = new System.Collections.Generic.HashSet<int>();
-            while (Time.time < t0 + seconds)
+            while (Time.time < t0 + seconds && lapStop < t0)
             {
                 int i = road.Nearest(Car.transform.position), ahead = Car.ForwardSpeed > 15 ? 3 : 2;
                 Vector3 t = Car.transform.InverseTransformPoint(road.Points[(i + dir * ahead + n) % n]);
@@ -1169,10 +1187,12 @@ namespace Yol
             Destroy(wall.gameObject);
             yield return new WaitForSeconds(1);
             yield return From("p_dent", At(new Vector3(-2.6f, 1.5f, 4.6f)), At(new Vector3(0, .6f, 1.4f)));
+            Check(Car.Motor == EngineState.Off, "the crash killed the engine");
             harm.ServerHit(20, new Vector3(.6f, .5f, 2.1f));
             harm.ServerHit(20, new Vector3(-.6f, .5f, -2.1f));
             for (int i = 0; i < 4; i++) if (harm.Flat(i)) harm.ServerFitWheel(i, 1);
             yield return Place(Field(), 0, 0);
+            yield return StartEngine();
             yaw = Car.transform.eulerAngles.y;
             next.Move = Vector2.up;
             yield return new WaitForSeconds(6);
@@ -1243,6 +1263,363 @@ namespace Yol
                 Check(crash.Count - hits <= 3, $"one crash is not many ({crash.Count - hits} hits)");
             }
             yield return new WaitForSeconds(2);
+        }
+
+        /// Key, starter, last drops of fuel, empty tank, stalling, getting out.
+        IEnumerator EngineTest()
+        {
+            GameSession.Instance.HostLan();
+            yield return Until(() => Me, 5, "hosting");
+            yield return new WaitForSeconds(1.2f);
+            var fx = Car.Effects;
+            var ear = Camera.main.gameObject.AddComponent<Ear>();
+            yield return WalkTo(DoorSpot(0));
+            yield return Use(() => DoorPanel(0), "Kapıyı aç");
+            yield return new WaitForSeconds(.6f);
+            yield return Use(() => Car.SeatAnchors[0].position + Vector3.up * .15f, "Direksiyona geç");
+            yield return Until(() => Me.SeatIndex == 0, 2, "at the wheel");
+            yield return new WaitForSeconds(.8f);
+            yield return Use(() => DoorPanel(0), "Kapıyı kapat");
+            yield return new WaitForSeconds(1);
+            yield return LookSide(0, 14);
+            Check(Car.Motor == EngineState.Off && Car.Rpm < 1 && Loudness() < .001f, "engine is off and silent");
+            yield return Shot("e_off");
+            yield return LookSide(14, 26);
+            yield return Shot("e_key");
+
+            // the key
+            Vector3 parked = Car.transform.position;
+            float t0 = Time.time, tilt = 0, loud = 0;
+            next.Engine = true;
+            bool shot = false;
+            while (Car.Motor != EngineState.Running && Time.time < t0 + 4)
+            {
+                yield return null;
+                if (Car.Motor != EngineState.Cranking) continue;
+                tilt = Mathf.Max(tilt, Vector3.Angle(Car.transform.up, Vector3.up));
+                loud = Mathf.Max(loud, Loudness());
+                if (!shot && Time.time > t0 + .32f) { shot = true; yield return Shot("e_crank"); }
+            }
+            float took = Time.time - t0;
+            Check(took is > .7f and < 1.3f, $"starts after {took:0.0} s on the starter, loudness {loud:0.000}");
+            float peak = 0;
+            for (float end = Time.time + 1.2f; Time.time < end;) { peak = Mathf.Max(peak, Car.Rpm); yield return null; }
+            yield return new WaitForSeconds(1);
+            Check(peak > 1200 && Car.Rpm is > 750 and < 950, $"revs jump to {peak:0} and settle at {Car.Rpm:0}");
+            Check(Vector3.Distance(parked, Car.transform.position) < .06f, $"stays where it stands ({Vector3.Distance(parked, Car.transform.position) * 100:0.0} cm)");
+            Log($"HANDLING idle loudness {Loudness():0.000}, tilt while cranking {tilt:0.00} deg");
+            next.Engine = true;
+            yield return new WaitForSeconds(1.5f);
+            Check(Car.Motor == EngineState.Off && Car.Rpm < 60, "the key stops it");
+
+            // stepping on the gas does the same
+            next.Move = Vector2.up;
+            yield return new WaitForSeconds(3.5f);
+            Check(Car.Motor == EngineState.Running && Car.ForwardSpeed > 5, $"gas starts it and drives off ({Car.ForwardSpeed * 3.6f:0} km/h after 3.5 s)");
+            next.Engine = true;
+            yield return new WaitForSeconds(1);
+            Check(Car.Motor == EngineState.Off && Car.Controls.y == 0, "key works while rolling, held gas does not start it again");
+            next.Move = Vector2.zero;
+            yield return null;
+            yield return StartEngine();
+
+            // the last drops
+            int coughs = fx.Coughs;
+            Car.DevFuel(12);
+            StartCoroutine(Lap(14, 5, (_, _) => { }));
+            yield return new WaitForSeconds(5.2f);
+            Check(fx.Coughs == coughs, "no coughing with fuel in the tank");
+            Car.DevFuel(.5f);
+            float from = Time.time, missing = 0, went = 0;
+            StartCoroutine(Lap(14, 30, (_, _) => { }));
+            bool photo = false;
+            while (Car.Motor == EngineState.Running && Time.time < from + 25)
+            {
+                yield return null;
+                if (Car.Missing) missing += Time.deltaTime;
+                went += Car.ForwardSpeed * Time.deltaTime;
+                if (!photo && fx.Coughs > coughs + 1) { photo = true; yield return Outside("e_cough", new Vector3(-3.2f, 1.3f, -5), new Vector3(0, .6f, -1.2f)); }
+            }
+            float ran = Time.time - from;
+            Check(fx.Coughs - coughs > 3, $"half a litre: {went:0} m in {ran:0} s, {fx.Coughs - coughs} coughs, {missing / ran * 100:0}% of the time without power");
+            Check(Car.Motor == EngineState.Off && Car.Fuel == 0, "then the tank is empty and it stops");
+            yield return new WaitForSeconds(.3f);
+            yield return Shot("e_empty");
+            StopAllLaps();
+            next.Move = Vector2.down;
+            yield return Until(() => Car.ForwardSpeed < .4f, 9, "rolled out");
+            next.Move = Vector2.zero;
+            yield return new WaitForSeconds(.5f);
+            next.Engine = true;
+            yield return new WaitForSeconds(.4f);
+            Check(Car.Motor == EngineState.Cranking, "starter still turns without fuel");
+            yield return new WaitForSeconds(1.5f);
+            Check(Car.Motor == EngineState.Off, "but it does not catch");
+            Car.DevFuel(10);
+
+            // a wrecked engine takes longer
+            Car.Damage.ServerHit(20, new Vector3(0, .5f, 2.1f));
+            Car.Damage.ServerHit(20, new Vector3(0, .5f, 2.1f));
+            t0 = Time.time;
+            next.Engine = true;
+            yield return Until(() => Car.Motor == EngineState.Running, 5, "wrecked engine starts");
+            Check(Time.time - t0 > 1.8f, $"after {Time.time - t0:0.0} s");
+            yield return GetOut(0);
+            Check(Car.Motor == EngineState.Off, "getting out turns it off");
+            ear.Save(Path.Combine(outDir, "engine.wav"));
+        }
+
+        /// Ends every running helper but not this test.
+        void StopAllLaps() => lapStop = Time.time;
+        float lapStop = -1;
+
+        /// Alone and with three friends: pulling away, braking, cornering, rolling over.
+        IEnumerator LoadTest(bool onRoad)
+        {
+            GameSession.Instance.HostLan();
+            yield return Until(() => Me && Item.All.Count > 10, 5, "hosting");
+            yield return new WaitForSeconds(1.2f);
+            yield return GetIn(0, false);
+            yield return new WaitForSeconds(1);
+            var rb = CarBody;
+            Check(Mathf.Abs(rb.mass - 1200) < 3 && (rb.centerOfMass - new Vector3(0, .42f, .02f)).magnitude < .01f, $"alone the car is as it was tuned ({rb.mass:0.0} kg, centre {rb.centerOfMass:0.000})");
+            if (onRoad) { Car.Load.DevFriends = 3; yield return new WaitForSeconds(1.6f); yield return FullOnRoad(); yield break; }
+            Vector3 field = Field();
+            var stop = new float[2]; var gain = new float[2]; var turn = new float[2]; var roll = new float[2]; var top = new float[2];
+            for (int i = 0; i < 2; i++)
+            {
+                string who = i == 0 ? "alone" : "four people";
+                Car.Load.DevFriends = i * 3;
+                yield return new WaitForSeconds(1.6f);
+                if (i == 1) Check(Mathf.Abs(rb.mass - 1455) < 5, $"with three friends {rb.mass:0} kg, centre {rb.centerOfMass:0.000}, grip {Car.Load.Grip:0.00}");
+                RoadPath.Instance.DevLooseness = 0;
+                yield return Place(field - Vector3.forward * 28, 0, 0);
+                next.Move = Vector2.up;
+                yield return new WaitForSeconds(4);
+                gain[i] = Car.ForwardSpeed * 3.6f;
+                yield return Place(field - Vector3.forward * 28, 0, 15);
+                Vector3 p0 = Car.transform.position;
+                next.Move = Vector2.down;
+                float end = Time.time + 8;
+                while (Car.ForwardSpeed > .5f && Time.time < end) yield return null;
+                stop[i] = Vector3.Distance(p0, Car.transform.position);
+                yield return Place(field - Vector3.forward * 22 - Vector3.right * 12, 0, 15);
+                next.Move = Vector2.right;
+                end = Time.time + 1.6f;
+                float yaw = Car.transform.eulerAngles.y;
+                while (Time.time < end)
+                {
+                    yield return new WaitForFixedUpdate();
+                    roll[i] = Mathf.Max(roll[i], Mathf.Abs(Vector3.SignedAngle(Vector3.ProjectOnPlane(Vector3.up, Car.transform.forward), Car.transform.up, Car.transform.forward)));
+                    turn[i] += Mathf.Abs(Mathf.DeltaAngle(yaw, Car.transform.eulerAngles.y));
+                    yaw = Car.transform.eulerAngles.y;
+                }
+                next.Move = Vector2.zero;
+                yield return new WaitForSeconds(1);
+                Check(Car.transform.up.y > .8f, who + ": stays on its wheels");
+                yield return Place(field - Vector3.forward * 22 - Vector3.right * 12, 0, 14);
+                float grown = 0;
+                yield return Hold(who + " full lock full gas 50 km/h", new Vector2(1, 1), false, 1.8f, (s, _, _) => grown = s);
+                yield return Hold(who + "   then hands off", Vector2.zero, false, 1.5f);
+                Check(grown < 60 && Mathf.Abs(Slide) < 12, $"{who}: slide of {grown:0} deg can be caught");
+                RoadPath.Instance.DevLooseness = null;
+                Log($"HANDLING {who}: {gain[i]:0} km/h after 4 s, stops from 54 km/h in {stop[i]:0.0} m, turns {turn[i]:0} deg in 1.6 s, leans {roll[i]:0.0} deg");
+            }
+            Check(gain[1] < gain[0] * .95f && stop[1] > stop[0] * 1.08f, "a full car is slower and needs longer to stop");
+        }
+
+        IEnumerator FullOnRoad()
+        {
+            var road = RoadPath.Instance;
+            Vector3 dir = (road.Points[5] - road.Points[4]).normalized;
+            foreach (float v in new[] { 15f, 18f })
+            {
+                yield return Place(road.Points[4], Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg, 5);
+                yield return Lap(v, 20, (slide, loose) => Check(slide < 16 && loose <= .6f /* a puddle */, $"full car is calm on the road at {v * 3.6f:0} km/h"));
+                Log($"HANDLING full car, tyres after that: {string.Join(" ", Enumerable.Range(0, 4).Select(i => Car.Damage.Tyre(i).ToString("0.00")))}");
+            }
+            yield return Outside("l_full", new Vector3(-3.6f, 1.4f, 3.6f), new Vector3(0, .8f, 0));
+            yield return LookSide(0, 6);
+            yield return Shot("l_hud");
+            // the worst that can happen: full car, wrecked engine, up the steepest bit of road
+            Car.Damage.ServerHit(20, new Vector3(0, .5f, 2.1f));
+            Car.Damage.ServerHit(20, new Vector3(0, .5f, 2.1f));
+            int n = road.Points.Length, steep = Enumerable.Range(0, n).OrderByDescending(i => (road.Points[(i + 1) % n].y - road.Points[i].y) / Vector3.Distance(road.Points[(i + 1) % n], road.Points[i])).First();
+            dir = (road.Points[(steep + 1) % n] - road.Points[steep]).normalized;
+            yield return Place(road.Points[steep], Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg, 0);
+            yield return StartEngine();
+            Vector3 low = Car.transform.position;
+            next.Move = Vector2.up;
+            yield return new WaitForSeconds(6);
+            Check(Vector3.Dot(Car.transform.position - low, dir) > 3, $"wrecked and full it still climbs {Mathf.Asin(dir.y) * Mathf.Rad2Deg:0.0} deg: {Vector3.Dot(Car.transform.position - low, dir):0.0} m in 6 s");
+        }
+
+        /// Says why the screen went back to keyboard names.
+        IEnumerator WatchFlips()
+        {
+            for (bool was = false; ; was = GameInput.UsingPad)
+            {
+                yield return null;
+                if (was && !GameInput.UsingPad) Log($"HANDLING back to the keyboard: mouse {Mouse.current?.delta.ReadValue()}, button {Mouse.current?.leftButton.isPressed}, key {Keyboard.current?.allKeys.FirstOrDefault(k => k != null && k.isPressed)?.name}, pad {Gamepad.current?.name}, focus {Application.isFocused}");
+            }
+        }
+
+        /// A made-up gamepad goes through the real mapping: menus, walking, driving, shaking.
+        IEnumerator PadTest()
+        {
+            // An unfocused test window would ignore devices.
+            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            var pad = InputSystem.AddDevice<Gamepad>("PlaytestPad");
+            var s = new GamepadState();
+            void Send() => InputSystem.QueueStateEvent(pad, s);
+            IEnumerator Press(GamepadButton b)
+            {
+                s = s.WithButton(b);
+                Send();
+                yield return null;
+                yield return null;
+                yield return null;
+                s = s.WithButton(b, false);
+                Send();
+                yield return null;
+                yield return null;
+            }
+            GameInput.Override = () =>
+            {
+                var f = new InputFrame();
+                GameInput.AddPad(ref f, Me && Me.SeatIndex == 0);
+                f.Look = Vector2.zero; // the playtest aims by itself
+                return f;
+            };
+            IEnumerator PadUse(Func<Vector3> at, string prompt)
+            {
+                yield return Look(at, prompt, true);
+                yield return Press(GamepadButton.West);
+            }
+            var ui = FindFirstObjectByType<UnityEngine.UIElements.UIDocument>().rootVisualElement;
+            string Focused() => (ui.focusController.focusedElement as UnityEngine.UIElements.VisualElement)?.name;
+
+            // Whoever sits at this computer may move the real mouse meanwhile; see what it does, then leave it out.
+            float moved = 0;
+            int moves = 0, keys = 0;
+            for (float end = Time.time + 2; Time.time < end;)
+            {
+                yield return null;
+                float d = Mouse.current != null ? Mouse.current.delta.ReadValue().magnitude : 0;
+                if (d > 0) moves++;
+                moved = Mathf.Max(moved, d);
+                if (Keyboard.current != null && Keyboard.current.anyKey.isPressed) keys++;
+            }
+            Log($"HANDLING real devices in 2 s: mouse moved in {moves} frames, at most {moved:0} px; keys down in {keys} frames");
+            StartCoroutine(WatchFlips());
+            if (role == "pad" && Mouse.current != null) InputSystem.DisableDevice(Mouse.current);
+            if (role == "pad" && Keyboard.current != null) InputSystem.DisableDevice(Keyboard.current);
+
+            // menu: down and up again, then host
+            yield return Press(GamepadButton.DpadDown);
+            yield return new WaitForSeconds(.3f);
+            Check(GameInput.UsingPad && Focused() != null, $"title menu has focus ({Focused()})");
+            string first = Focused();
+            yield return Press(GamepadButton.DpadDown);
+            yield return new WaitForSeconds(.3f);
+            Check(Focused() != first, $"moves on in the menu ({first} -> {Focused()})");
+            yield return Shot("k_title");
+            for (int i = 0; i < 4 && Focused() != "host"; i++) { yield return Press(GamepadButton.DpadUp); yield return new WaitForSeconds(.3f); }
+            Check(Focused() == "host", $"back on the first button ({Focused()})");
+            yield return Press(GamepadButton.South);
+            yield return Until(() => Me, 6, "button A hosts a game");
+            if (!Me) yield break;
+            yield return new WaitForSeconds(1.2f);
+            Check(Focused() == null, "no hidden button keeps the focus");
+
+            // pause
+            yield return Press(GamepadButton.Start);
+            yield return new WaitForSeconds(.4f);
+            Check(Focused() == "resume", $"pause menu has focus ({Focused()})");
+            yield return Shot("k_pause");
+            yield return Press(GamepadButton.East);
+            yield return new WaitForSeconds(.3f);
+            Check(UnityEngine.UIElements.UQueryExtensions.Q(ui, "pause").ClassListContains("hidden"), "B closes it");
+
+            // on foot
+            yield return Go(Car.transform.TransformPoint(DoorSpot(0) + new Vector3(-3, 0, 0)));
+            for (float end = Time.time + 6; Time.time < end;)
+            {
+                Vector3 d = Car.transform.TransformPoint(DoorSpot(0)) - Me.transform.position;
+                d.y = 0;
+                if (d.magnitude < .4f) break;
+                Me.LookAt(Camera.main.transform.position + d.normalized * 5);
+                s.leftStick = new Vector2(0, .8f);
+                Send();
+                yield return null;
+            }
+            s.leftStick = Vector2.zero;
+            Send();
+            Check(Vector3.Distance(Me.transform.position, Car.transform.TransformPoint(DoorSpot(0))) < 1, "left stick walks");
+            yield return Look(() => DoorPanel(0), "Kapıyı aç", true);
+            yield return Shot("k_door");
+            yield return Press(GamepadButton.West);
+            yield return new WaitForSeconds(.6f);
+            yield return PadUse(() => Car.SeatAnchors[0].position + Vector3.up * .15f, "Direksiyona geç");
+            yield return Until(() => Me.SeatIndex == 0, 2, "at the wheel");
+            yield return new WaitForSeconds(.8f);
+            yield return PadUse(() => DoorPanel(0), "Kapıyı kapat");
+            yield return LookSide(0, 8);
+            yield return Shot("k_seat");
+
+            // driving
+            yield return Press(GamepadButton.North);
+            float shake = 0;
+            for (float end = Time.time + .5f; Time.time < end;) { shake = Mathf.Max(shake, Rumble.Heavy); yield return null; }
+            Check(shake > .1f && GameInput.UsingPad, $"starter shakes the pad ({shake:0.00})");
+            yield return Until(() => Car.Motor == EngineState.Running, 3, "button Y starts the engine");
+            yield return new WaitForSeconds(1);
+            yield return Place(Field() - Vector3.forward * 28, 0, 0);
+            s.rightTrigger = .4f;
+            Send();
+            yield return new WaitForSeconds(1.5f);
+            Check(Car.Controls.y is > .3f and < .45f, $"half the trigger is half the gas ({Car.Controls.y:0.00})");
+            float gentle = Car.ForwardSpeed;
+            s.rightTrigger = 1;
+            Send();
+            yield return new WaitForSeconds(1.5f);
+            Check(Car.Controls.y > .98f && Car.ForwardSpeed > gentle + 2, $"full trigger is full gas ({gentle * 3.6f:0} -> {Car.ForwardSpeed * 3.6f:0} km/h)");
+            s.leftStick = new Vector2(.5f, 0);
+            Send();
+            yield return new WaitForSeconds(.5f);
+            float half = Car.Controls.x;
+            yield return Shot("k_drive");
+            s.leftStick = new Vector2(1, 0);
+            Send();
+            shake = 0;
+            for (float end = Time.time + 2; Time.time < end;) { shake = Mathf.Max(shake, Rumble.Fine); yield return null; }
+            Check(half is > .15f and < .6f, $"half the stick steers less ({half:0.00})");
+            Check(shake > .08f, $"a slide shakes the pad ({shake:0.00})");
+            float set = PlayerPrefs.GetFloat("yol.rumble", 1);
+            Options.Rumble = 0;
+            yield return null;
+            yield return null;
+            Check(Rumble.Fine == 0 && Rumble.Heavy == 0, "and the setting switches that off");
+            Options.Rumble = set; // the player's own setting, on disk
+            Options.DevDefaults();
+            s.leftStick = Vector2.zero;
+            s.rightTrigger = 0;
+            s.leftTrigger = 1;
+            Send();
+            yield return new WaitForSeconds(.4f);
+            Check(Car.Controls.z > .7f, $"left trigger brakes ({Car.Controls.z:0.00})");
+            yield return Until(() => Car.ForwardSpeed < -1.5f, 8, "and then reverses");
+            s.leftTrigger = 0;
+            Send();
+            s = s.WithButton(GamepadButton.South);
+            Send();
+            yield return Until(() => Car.Velocity.magnitude < .1f, 4, "A is the handbrake");
+            s = s.WithButton(GamepadButton.South, false);
+            Send();
+            InputSystem.RemoveDevice(pad);
+            yield return null;
+            yield return null;
+            Check(!GameInput.UsingPad || Gamepad.current != null, "keyboard names are back without a pad");
         }
 
         IEnumerator LooksAndReverse(Vector3 roadPlace, float roadYaw)

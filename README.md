@@ -25,7 +25,20 @@
 | Sol tık | ye, iç, arkadaşına ver | ye, iç |
 | G / B | eşyayı at / çantayı bırak | camdan at |
 | Boşluk | zıpla | el freni |
+| F | | motoru çalıştır, durdur |
 | Shift / R | koş | R: arabayı düzelt |
+
+**Gamepad** takılıysa kendiliğinden çalışır, ekrandaki tuş adları da ona göre değişir (Xbox adlarıyla):
+
+| Tuş | Yaya | Şoför |
+|---|---|---|
+| Sol / sağ çubuk | yürü (bas: koş) / bak | direksiyon / bak |
+| RT, LT | | gaz, fren ve geri |
+| X | E tuşu, basılı da tutulur | E tuşu |
+| A / Y | zıpla / | el freni / motor |
+| B, LB RB | kullan, eşya seç | kullan, eşya seç |
+| Yön tuşları | aşağı: eşyayı at, sol: çantayı bırak | aşağı: camdan at, yukarı: arabayı düzelt |
+| Start | menü | menü |
 
 Binmek: kapıya E, koltuğa E, kapıya tekrar E. İnmek: kapıya E, açık boşluğa bakıp E.
 
@@ -36,10 +49,13 @@ Binmek: kapıya E, koltuğa E, kapıya tekrar E. İnmek: kapıya E, açık boşl
 - **Yol:** düz bölümlerin arasında çukurlar, tümsekler ve çamurlu su birikintileri vardır.
 - **Çarpma:** herkes duyar ve sarsılır. Sert çarpmada yolcuların elindeki eşya fırlar.
 - **Vites** otomatiktir: 4 ileri, 1 geri. Gaz ve fren tuşa basınca kademeli artar.
+- **Marş:** F'ye bas ya da gaza bas. Motor yaklaşık 1 saniyede çalışır, hasarlıysa daha geç. Sert çarpmada stop eder, şoför inince kapanır.
+- **Son 1,5 litrede** motor öksürür ve tekler, benzin bitince durur.
+- **Ağırlık:** yolcular (85 kg), bagaj ve benzin arabayı ağırlaştırır. Dolu araba yavaş hızlanır, geç durur, virajda daha çok yatar ve daha az döner. 150 kg üstü yük göstergede yazar.
 
 ## Hasar ve tamir
 
-- **Çarpma** motoru zayıflatır, direksiyonu bir yana çektirir, kaportayı ezer. Yarının altına düşen motor duman çıkarır ve tekler. Araba hiçbir zaman tamamen durmaz, yalnızca yavaşlar.
+- **Çarpma** motoru zayıflatır, direksiyonu bir yana çektirir, kaportayı ezer. Yarının altına düşen motor duman çıkarır ve tekler. Harap motor bile çalışır, yalnızca çok yavaştır.
 - **Lastikler** çukura hızlı girince ve yakın çarpmalarda yıpranır, sonunda patlar. Patlak lastik arabayı yavaşlatır ve o yana çeker. Hız göstergesinin üstünde neyin bozuk olduğu yazar.
 - **Teker değiştirmek:** arabayı durdur, bagajdan krikoyu al, tekerin başında E'yi basılı tut. Sonra tekeri sök, yere bırak, yedeği bagajdan getir, tak ve krikoyu geri al. Araba krikodayken gitmez.
 - **Motoru onarmak:** cebinde tamir takımı varken kaputun önünde E'yi basılı tut. Takım 3 kez kullanılır; motoru, direksiyonu ve kaportayı birlikte düzeltir.
@@ -49,7 +65,7 @@ Yolculuğa bagajda yedek teker, bidon, kriko ve tamir takımıyla çıkılır. B
 
 Sürüş ayarları `Car.cs` (**Feel**, **Grip**, **Help in a slide**) ve `Engine.cs` içindedir. Değiştirince `Tools/playtest.sh <klasör> drive` hızlanma, fren ve kayma açılarını ölçer.
 
-Esc menüsündeki **Kamera hareketi** ayarı baş hareketini ve sarsıntıyı azaltır ya da kapatır. **Ses** de oradadır.
+Esc menüsündeki **Kamera hareketi** ayarı baş hareketini ve sarsıntıyı azaltır ya da kapatır. **Ses** ve gamepad takılıyken **Titreşim** de oradadır.
 
 ## Hayatta kalmak
 
@@ -75,7 +91,9 @@ Yeni renk eklerken `Scripts/Palette.cs` (kod), `UI/Theme.uss` (arayüz) veya `Ar
 | `PlayerBody.cs` | vücut pozu: yürüyüş, oturma, eller direksiyonda, ayaklar pedalda |
 | `Car.cs` | kapılar, araba fiziği ve sürüş ayarları (Inspector'da "Feel", "Grip") |
 | `Engine.cs` | motor devri, tork ve otomatik vites |
-| `CarEffects.cs` | motor, lastik, tümsek ve çarpma sesi, toz, su sıçraması |
+| `CarLoad.cs` | yolcuların, eşyaların ve benzinin ağırlığı, ağırlık merkezi |
+| `CarEffects.cs` | motor, marş, lastik, tümsek ve çarpma sesi, toz, egzoz, su sıçraması |
+| `GameInput.cs`, `Rumble.cs` | klavye, fare ve gamepad; gamepad titreşimi |
 | `CarCrash.cs` | çarpmanın şiddeti, elden fırlayan ve bagajdan düşen eşyalar |
 | `CarDamage.cs` | motor, direksiyon, lastik ve kaporta hasarı, duman |
 | `CameraFeel.cs` | arabadayken baş hareketi, sarsıntı, hızla genişleyen görüş |
@@ -119,5 +137,5 @@ Yolun çukurları, tümsekleri ve suları `ArtSource/world.py` içindeki "road s
 ## Test
 
 `Tools/unity.sh BuildTest`, ardından `Tools/playtest.sh <klasör>` (4 kişi) veya `Tools/playtest.sh <klasör> solo`.
-`drive` sürüşü ölçer: vites, tutunma, kayma, ses. `road` bozuk yolu, kamera hareketini ve iki kişiyle çarpmayı dener. `car` koltuklardan görüşü, bagajı, teker değişimini ve motor tamirini dener. `goods` eşyaları, benzinliği ve yakıtı, `rescue` iki kişiyle bayılma ve yardımlaşmayı dener.
+`drive` sürüşü ölçer: vites, tutunma, kayma, ses. `road` bozuk yolu, kamera hareketini ve iki kişiyle çarpmayı dener. `feel` marşı, dolu arabayı ve sanal bir gamepad'i dener. `car` koltuklardan görüşü, bagajı, teker değişimini ve motor tamirini dener. `goods` eşyaları, benzinliği ve yakıtı, `rescue` iki kişiyle bayılma ve yardımlaşmayı dener.
 `steam` aynı 4 kişilik testi Steam soketleriyle yapar, `steamroom` gerçek bir Steam odası açıp kapatır (ikisi için Steam açık olmalı).

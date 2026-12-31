@@ -14,14 +14,14 @@ namespace Yol
     [RequireComponent(typeof(UIDocument))]
     public class Hud : MonoBehaviour
     {
-        const float ListInterval = 1;
+        const float ListInterval = 1, HeavyLoad = 150;
 
-        VisualElement title, hud, pause, prompt, speedBox, crosshair, key, steamMenu, lanMenu;
+        VisualElement title, hud, pause, prompt, speedBox, crosshair, steamMenu, lanMenu, rumbleRow;
         ScrollView rooms, friends;
-        Label noRooms, message, promptText, speed, hints, lan, count;
+        Label noRooms, message, promptText, speed, hints, lan, count, key;
         TextField address;
-        Button host, join, mode;
-        bool paused;
+        Button host, join, mode, resume;
+        bool paused, inMenu;
         Car noFuel;
         float nextList;
         readonly HashSet<CSteamID> called = new();
@@ -51,7 +51,7 @@ namespace Yol
         {
             var root = GetComponent<UIDocument>().rootVisualElement;
             title = root.Q("title"); hud = root.Q("hud"); pause = root.Q("pause");
-            prompt = root.Q("prompt"); key = root.Q("promptKey"); promptText = root.Q<Label>("promptText"); crosshair = root.Q("crosshair");
+            prompt = root.Q("prompt"); key = root.Q<Label>("promptKey"); promptText = root.Q<Label>("promptText"); crosshair = root.Q("crosshair");
             speedBox = root.Q("speedBox"); speed = root.Q<Label>("speed"); hints = root.Q<Label>("hints");
             message = root.Q<Label>("message"); lan = root.Q<Label>("lan"); count = root.Q<Label>("count");
             address = root.Q<TextField>("address"); host = root.Q<Button>("host"); join = root.Q<Button>("join");
@@ -71,7 +71,10 @@ namespace Yol
             join.clicked += Join;
             address.RegisterCallback<NavigationSubmitEvent>(_ => Join(), TrickleDown.TrickleDown);
             root.Q<Button>("quit").clicked += Application.Quit;
-            root.Q<Button>("resume").clicked += () => SetPaused(false);
+            resume = root.Q<Button>("resume");
+            resume.clicked += () => SetPaused(false);
+            rumbleRow = root.Q("rumbleRow");
+            Bind(root.Q<Slider>("rumble"), root.Q<Label>("rumbleValue"), Options.Rumble, v => Options.Rumble = v);
             Bind(root.Q<Slider>("volume"), root.Q<Label>("volumeValue"), Options.Volume, v => Options.Volume = v);
             Bind(root.Q<Slider>("motion"), root.Q<Label>("motionValue"), Options.Motion, v => Options.Motion = v);
             root.Q<Button>("leave").clicked += () => GameSession.Instance.Leave();
@@ -117,7 +120,42 @@ namespace Yol
             Show(held, now);
             if (!now) return;
             string empty = now.Info.Edible && now.Amount <= 0 ? " (boş)" : "";
-            held.text = now.Name + empty + (bag.UseText != null ? $"   Sol tık {bag.UseText}" : "") + "   G at";
+            held.text = now.Name + empty + (bag.UseText != null ? $"   {GameInput.Name("Sol tık", "B")} {bag.UseText}" : "") + $"   {GameInput.Name("G", "Aşağı ok")} at";
+        }
+
+        /// What E would do, or how to start the car while the driver looks at nothing in particular.
+        void ShowPrompt(Player p)
+        {
+            string text = p.Prompt, button = GameInput.Name("E", "X");
+            bool usable = p.PromptUsable;
+            if (text == null && p.SeatIndex == 0 && !p.Down && p.Car.Motor == EngineState.Off)
+                (text, usable, button) = p.Car.Fuel > 0 ? ("Motoru çalıştır", true, GameInput.Name("F", "Y")) : ("Benzin yok", false, null);
+            Show(prompt, text != null);
+            Show(key, usable);
+            if (text == null) return;
+            promptText.text = text;
+            key.text = button;
+        }
+
+        /// A gamepad needs a button to start from, and must not press a hidden one while playing.
+        void FocusMenu(bool menu, Button first)
+        {
+            var focus = title.focusController;
+            if (menu && GameInput.UsingPad && (!inMenu || focus.focusedElement == null)) first.Focus();
+            else if (!menu && focus.focusedElement is VisualElement e) e.Blur();
+            inMenu = menu;
+        }
+
+        static string Hints(Player p)
+        {
+            bool pad = GameInput.UsingPad;
+            string N(string name) => GameInput.Name(null, name);
+            if (!p.Car)
+                return pad ? $"Sol çubuk yürü   Çubuğa bas koş   {N("LB")} {N("RB")} eşya seç" + (p.Inventory.Bag ? "   Sol ok çantayı bırak" : "")
+                    : p.Inventory.Bag ? "WASD yürü   Shift koş   1-6 eşya seç   B çantayı bırak   Esc menü" : "WASD yürü   Shift koş   1-2 eşya seç   Esc menü";
+            if (p.SeatIndex != 0) return $"İnmek için kapıyı aç, dışarı bak ve {(pad ? N("X") + " tuşuna" : "E'ye")} bas";
+            return pad ? $"{N("RT")} gaz   {N("LT")} fren / geri   {N("A")} el freni   {N("Y")} motor   Yukarı ok düzelt"
+                : "W gaz   S fren / geri   A D direksiyon   Boşluk el freni   F motor   R düzelt";
         }
 
         static void Bar(VisualElement e, float percent, bool urgent)
@@ -173,7 +211,11 @@ namespace Yol
             var p = Player.Local;
             bool playing = p;
             if (!playing) paused = false;
-            else if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) SetPaused(!paused);
+            else if (GameInput.MenuPressed) SetPaused(!paused);
+            else if (paused && GameInput.BackPressed) SetPaused(false);
+            GameInput.Watch();
+            FocusMenu(!playing || paused, playing ? resume : host);
+            Show(rumbleRow, Gamepad.current != null);
 
             var wanted = playing && !paused ? CursorLockMode.Locked : CursorLockMode.None;
             if (GameInput.Override != null) wanted = CursorLockMode.None;
@@ -204,9 +246,7 @@ namespace Yol
             }
 
             count.text = $"{Player.All.Count} / {GameSession.MaxPlayers} kişi";
-            Show(prompt, p.Prompt != null);
-            if (p.Prompt != null) promptText.text = p.Prompt;
-            Show(key, p.PromptUsable);
+            ShowPrompt(p);
             crosshair.EnableInClassList("crosshair--active", p.PromptUsable);
             Show(progress, p.Progress > 0);
             progressFill.style.width = Length.Percent(p.Progress * 100);
@@ -226,9 +266,7 @@ namespace Yol
             string trouble = p.Car ? Trouble(p.Car) : null;
             Show(carState, trouble != null);
             carState.text = trouble;
-            hints.text = !p.Car ? p.Inventory.Bag ? "WASD yürü   Shift koş   1-6 eşya seç   B çantayı bırak   Esc menü" : "WASD yürü   Shift koş   1-2 eşya seç   Esc menü"
-                : p.SeatIndex == 0 ? "W gaz   S fren / geri   A D direksiyon   Boşluk el freni   R düzelt"
-                : "İnmek için kapıyı aç, dışarı bak ve E'ye bas";
+            hints.text = Hints(p);
         }
 
         /// What is wrong with the car, one line each, or null.
@@ -243,6 +281,8 @@ namespace Yol
                 else if (d.Tyre(i) < .35f) lines.Add($"{CarDamage.WheelNames[i]} lastik yıpranmış");
             if (d.Engine < .9f) lines.Add($"Motor %{d.Engine * 100:0}");
             if (Mathf.Abs(d.Pull) > .15f) lines.Add(d.Pull > 0 ? "Direksiyon sağa çekiyor" : "Direksiyon sola çekiyor");
+            if (car.Fuel > 0 && car.Fuel < car.LastLitres) lines.Add("Benzin bitmek üzere");
+            if (car.Load.Extra >= HeavyLoad) lines.Add($"Yük +{car.Load.Extra:0} kg");
             return lines.Count > 0 ? string.Join("\n", lines) : null;
         }
 
