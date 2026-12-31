@@ -62,8 +62,8 @@ namespace Yol
             var views = new (string name, Vector3 at, Vector3 target)[]
             {
                 ("valley", car.position + Vector3.up * 9 + (car.position - middle).normalized * 12, middle),
-                ("road", car.TransformPoint(new Vector3(-.37f, 1.45f, -.25f)), car.TransformPoint(new Vector3(-.2f, 1.2f, 20))),
-                ("friends", car.TransformPoint(new Vector3(-4.6f, 1.6f, 3.6f)), car.TransformPoint(new Vector3(-1.6f, .9f, 0))),
+                ("road", car.TransformPoint(new Vector3(-.45f, 2.05f, 1.15f)), car.TransformPoint(new Vector3(-.2f, 1.2f, 20))),
+                ("friends", car.TransformPoint(new Vector3(-5.4f, 1.9f, 4.2f)), car.TransformPoint(new Vector3(-1.4f, 1.0f, -.2f))),
                 ("station", station.TransformPoint(new Vector3(0, 2.2f, 13)), station.TransformPoint(new Vector3(0, 1.4f, 0))),
             };
 
@@ -125,8 +125,9 @@ namespace Yol
             yield return Until(() => Me, 5, "hosting");
             yield return new WaitForSeconds(1);
             Transform me = Me.transform, body = Me.Body.transform;
-            // away from the car, along the open side of the road
-            Me.LookAt(me.position + (me.position - Car.transform.position).normalized * 5);
+            // along the open road
+            yield return Go(RoadStart.at);
+            Me.LookAt(Camera.main.transform.position + Quaternion.Euler(0, RoadStart.yaw, 0) * Vector3.forward * 5);
             foreach (bool sprint in new[] { false, true })
             {
                 string how = sprint ? "run" : "walk";

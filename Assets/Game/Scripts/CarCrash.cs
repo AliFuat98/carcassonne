@@ -52,14 +52,14 @@ namespace Yol
             spot = transform.InverseTransformPoint(c.GetContact(0).point);
         }
 
-        /// Something falls out of the open luggage space.
+        /// Something falls out of the open tool locker.
         void ServerSpill()
         {
-            for (int i = car.TrunkSlots.Length - 1; i >= 0; i--)
+            for (int i = car.TrunkSlots.Length - 1; i > 1; i--)
             {
                 var it = Item.At(ItemWhere.OnCar, NetworkObjectId, i);
                 if (!it) continue;
-                it.ServerDrop(transform.TransformPoint(new Vector3(0, .9f, -2.5f)), transform.rotation, car.Velocity * .5f - transform.forward * 1.5f + Vector3.up);
+                it.ServerDrop(transform.TransformPoint(new Vector3(1.5f, .8f, -.65f)), transform.rotation, car.Velocity * .5f + transform.right * 1.5f + Vector3.up);
                 return;
             }
         }
@@ -72,7 +72,7 @@ namespace Yol
             float strength = Mathf.InverseLerp(Light, Heavy, lost);
             effects.Crash(strength, transform.TransformPoint(at));
             var me = Player.Local;
-            if (me && me.Car == car) me.Feel.Hit(Mathf.Lerp(.25f, 1, strength));
+            if (me && me.Ride == car) me.Feel.Hit(Mathf.Lerp(.25f, 1, strength));
             if (IsServer) car.Damage.ServerHit(lost, at);
             if (lost > car.StallsAt) car.Stall();
             if (lost < DropsThings) return;
@@ -80,7 +80,7 @@ namespace Yol
             foreach (var p in Player.All)
             {
                 // The driver's things are put away while driving.
-                if (p.Car != car || p.SeatIndex == 0 || !p.Inventory.Held) continue;
+                if (p.Ride != car || p.SeatIndex == 0 || !p.Inventory.Held) continue;
                 if (p == me) Hud.Notify("Çarpmanın etkisiyle elindeki fırladı.");
                 if (IsServer) p.Inventory.ServerFling(Vector3.ClampMagnitude(speed, 14));
             }

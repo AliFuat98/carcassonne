@@ -27,6 +27,8 @@ namespace Yol
         public Material[] AccentMaterials;
 
         public Vector3 HipsBind => hips.Pos;
+        /// Of someone standing upright.
+        public float EyeHeight => head.Pos.y + EyeFromHead.y;
 
         [Header("Waddle")]
         [Tooltip("Degrees the body tips over the foot it stands on, and metres it shifts there")]
@@ -53,6 +55,10 @@ namespace Yol
         public Carry Carrying;
         /// Half the width of the big thing in both hands.
         public float CarryWidth = .2f;
+        /// How far its middle is in front of the belly.
+        public float CarryDeep;
+        Item braced;
+        float bracePose;
         public bool Down;
         float gripPose, bigPose, downPose, aimPitch, consumeTime = 1;
         const float ConsumeSeconds = 1.3f;
@@ -121,6 +127,15 @@ namespace Yol
             reachTime = 0;
         }
 
+        /// Leans against goods on the truck's bed, both hands on them.
+        public void Brace(Item it)
+        {
+            if (it) braced = it;
+            bracing = it;
+        }
+
+        bool bracing;
+
         /// Bring the held item to the mouth.
         public void Consume() => consumeTime = 0;
         public bool Consuming => consumeTime < 1;
@@ -139,7 +154,7 @@ namespace Yol
         public void CarryPose(ItemInfo item, out Vector3 position, out Quaternion rotation)
         {
             Vector3 at = (handPos[0] + handPos[1]) / 2 + (handFinger[0] + handFinger[1]) * .035f;
-            position = transform.TransformPoint(at + Vector3.down * item.GripHeight);
+            position = transform.TransformPoint(at + new Vector3(0, -item.GripHeight, item.Deep));
             rotation = transform.rotation;
         }
 
@@ -180,6 +195,7 @@ namespace Yol
             consumeTime = Mathf.Min(1, consumeTime + dt / ConsumeSeconds);
             gripPose = Mathf.MoveTowards(gripPose, Carrying == Carry.Small && !Down && (seat != 0 || Consuming) ? 1 : 0, dt * 5);
             bigPose = Mathf.MoveTowards(bigPose, Carrying == Carry.Big && !Down ? 1 : 0, dt * 5);
+            bracePose = Mathf.MoveTowards(bracePose, bracing && !Down ? 1 : 0, dt * 5);
             // Fainting: fall on the back, or slump in the seat.
             downPose = Mathf.MoveTowards(downPose, Down ? 1 : 0, dt * 1.8f);
             float fallen = seated ? 0 : downPose * downPose * (3 - 2 * downPose);
@@ -202,10 +218,10 @@ namespace Yol
             // The left foot carries the body in the first half of the cycle: lean over it, then over the right one.
             float sway = Mathf.Sin(phase * 2 * Mathf.PI) * moveBlend * (1 - seatPose);
             float breathe = Mathf.Sin(Time.time * 1.7f) * .8f;
-            float drop = (.02f + amp * .17f * moveBlend) * (1 - seatPose) + .02f * air;
+            float drop = (.02f + amp * .17f * moveBlend) * (1 - seatPose) + .02f * air + .06f * bracePose;
             float run = Mathf.InverseLerp(2.8f, 5.2f, speed);
             float twist = Mathf.Sin(phase * 2 * Mathf.PI) * 7 * moveBlend;
-            float lean = run * 7 - 2 * moveBlend * (1 - run); // walks behind the belly
+            float lean = run * 7 - 2 * moveBlend * (1 - run) + 11 * bracePose; // walks behind the belly
             Quaternion tip = Quaternion.Euler(0, 0, sway * Tip * (1 - seatPose));
             Quaternion qHips = tip * Quaternion.Euler(Mathf.Lerp(lean * .5f, -4, seatPose), -twist * .6f, 0);
             Quaternion qSpine = tip * Quaternion.Euler(Mathf.Lerp(lean, -6, seatPose) + 10 * slump, 0, 0);
@@ -339,11 +355,25 @@ namespace Yol
                 float g = Mathf.SmoothStep(0, 1, bigPose);
                 Vector3 middle = hips.Pos + (seated ? new Vector3(0, .32f, .33f) : new Vector3(0, .17f, .37f));
                 // A wheel is so big that it has to go down and forward for its owner to see where it belongs.
-                if (CarryWidth > .3f) middle += new Vector3(0, -.05f - .16f * Mathf.InverseLerp(5, 40, aimPitch), .05f);
+                if (CarryDeep > 0) middle += new Vector3(0, -.03f, -.02f);
+                else if (CarryWidth > .3f) middle += new Vector3(0, -.05f - .16f * Mathf.InverseLerp(5, 40, aimPitch), .05f);
                 hand = Vector3.Lerp(hand, middle + new Vector3(side * CarryWidth, 0, -.05f), g);
                 finger = Vector3.Slerp(finger, new Vector3(-side * .1f, -.15f, 1).normalized, g);
                 palm = Vector3.Slerp(palm, new Vector3(-side, 0, .1f).normalized, g);
                 pole = Vector3.Slerp(pole, new Vector3(side * .7f, -.6f, -.6f), g);
+            }
+
+            if (bracePose > 0 && braced && braced.Info.Goods)
+            {
+                // On both edges of the side that is nearest, as high as a chest.
+                float g = Mathf.SmoothStep(0, 1, bracePose), tall = braced.Info.Size.y;
+                Vector3 goods = transform.InverseTransformPoint(braced.transform.position), to = new Vector3(goods.x, 0, goods.z).normalized;
+                Vector3 across = Vector3.Cross(Vector3.up, to);
+                Vector3 at = goods + Vector3.up * Mathf.Min(tall * .92f, .95f) - to * (braced.Info.Size.x * .5f + .02f) + across * (side * .19f);
+                hand = Vector3.Lerp(hand, at, g);
+                finger = Vector3.Slerp(finger, (to + Vector3.up * .55f).normalized, g);
+                palm = Vector3.Slerp(palm, to, g);
+                pole = Vector3.Slerp(pole, new Vector3(side * .8f, -.7f, -.4f), g);
             }
 
             if (reachTarget && reachArm == i && reachTime < 1)

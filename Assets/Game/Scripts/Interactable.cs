@@ -2,10 +2,10 @@ using UnityEngine;
 
 namespace Yol
 {
-    public enum InteractKind : byte { Door, Seat, Doorway, FuelCap, Item, Player, Pump, Tap, Toilet, Bush, Tailgate, Trunk, Wheel, Hood }
+    public enum InteractKind : byte { Door, Seat, Doorway, FuelCap, Item, Player, Pump, Tap, Toilet, Bush, Hatch, Trunk, Wheel, Hood, Gate, Bed, Depot }
 
-    /// Trigger volume the crosshair can hit. Index is the shared door, seat and wheel number:
-    /// 0 driver, 1 front right, 2 rear left, 3 rear right. Only the reference that fits the kind is set.
+    /// Trigger volume the crosshair can hit. Index is the number of the door, seat, wheel or depot;
+    /// for the trunk 0 is the tool locker, 1 the spare wheels. Only the reference that fits the kind is set.
     public class Interactable : MonoBehaviour
     {
         public InteractKind Kind;

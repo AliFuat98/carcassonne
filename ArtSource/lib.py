@@ -273,8 +273,12 @@ def blob(name, center, scale, key, sub=2, rot=None):
     return place(ob, center, rot)
 
 
-def wheel(s, at, R=.34, W=.105, metal="stone"):
+WHEEL_R, WHEEL_W = .44, .12  # radius and half the width of the truck's wheels
+
+
+def wheel(s, at, metal="stone"):
     """Parts of a road wheel turning around X, its face toward s (+1 or -1)."""
+    R, W = .34, .105  # drawn at this size, then scaled
     ps = [revolve("tire", [(-W * .75, .215), (-W, .245), (-W, .30), (-W * .72, .332), (W * .72, .332), (W, .30), (W, .245), (W * .75, .215)], "ink:-1", 32),
           revolve("rimr", [(-W * .74, .20), (-W * .74, .222), (W * .80, .222), (W * .80, .20)], "cream", 28),
           cyl("disc", (s * .045, 0, 0), .205, .02, "cream:-1", "X", 28),
@@ -287,7 +291,55 @@ def wheel(s, at, R=.34, W=.105, metal="stone"):
         for side in (-1, 1):
             b = a + (side > 0) * math.pi / 22
             ps.append(box("lug", (side * .045, -.334 * math.sin(b), .334 * math.cos(b)), (.066, .055, .016), "ink:-1", rot=(math.degrees(b), 0, 0)))
+    for o in ps:
+        o.data.transform(Matrix.Diagonal((WHEEL_W / W, WHEEL_R / R, WHEEL_R / R, 1)))
     return [place(o, at) for o in ps]
+
+
+# --- lettering ---------------------------------------------------------------
+def sign_text(s, at, size, key, back=False):
+    """Raised lettering that faces the road, or away from it."""
+    ob = letters(s.replace("İ", "I"), size)
+    if "İ" in s:  # the font has no dotted capital, so the dot is added by hand
+        left = min(v.co.x for v in ob.data.vertices)
+        end = lambda t: extent(letters(t, size))
+        i = s.index("İ")
+        x = left + end(s[:i].replace("İ", "I") + "I") - extent(letters("I", size)) / 2
+        top = max(v.co.y for v in ob.data.vertices)
+        ob = join("text", [ob, cyl("dot", (x, top + size * .11, 0), size * .078, .024, key, seg=16)])
+    paint(ob, key)
+    place(ob, at, (90, 0, 180 if back else 0))
+    return ob
+
+
+def font():
+    return bpy.data.fonts.get("LilitaOne") or named_font()
+
+
+def named_font():
+    f = bpy.data.fonts.load(os.path.join(ROOT, "Assets", "Game", "UI", "LilitaOne-Regular.ttf"))
+    f.name = "LilitaOne"
+    return f
+
+
+def extent(ob):
+    xs = [v.co.x for v in ob.data.vertices]
+    bpy.data.objects.remove(ob)
+    return max(xs) - min(xs)
+
+
+def letters(s, size):
+    c = bpy.data.curves.new("text", "FONT")
+    c.body, c.font, c.size, c.extrude, c.resolution_u = s, font(), size, .012, 3
+    c.align_x, c.align_y = "CENTER", "CENTER"
+    o = bpy.data.objects.new("text", c)
+    bpy.context.scene.collection.objects.link(o)
+    bpy.context.view_layer.update()
+    me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    bpy.data.objects.remove(o)
+    ob = bpy.data.objects.new("text", me)
+    bpy.context.scene.collection.objects.link(ob)
+    return ob
 
 
 def boolean(ob, cutter, op="DIFFERENCE", remove=True):

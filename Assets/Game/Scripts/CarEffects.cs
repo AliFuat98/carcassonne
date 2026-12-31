@@ -38,7 +38,7 @@ namespace Yol
         Car car;
         float load, slip, loose, revs;
         readonly float[] due = new float[2];
-        readonly bool[] wet = new bool[Car.Seats];
+        readonly bool[] wet = new bool[Car.WheelCount];
         float climb, nextBump, nextSplash, nextCough;
         EngineState was;
         bool missed;
@@ -139,7 +139,7 @@ namespace Yol
         void Puddles(float speed)
         {
             if (!RoadPath.Instance) return;
-            for (int i = 0; i < Car.Seats; i++)
+            for (int i = 0; i < Car.WheelCount; i++)
             {
                 bool now = car.Touches(i, out var at) && RoadPath.Instance.InPuddle(at);
                 bool entered = now && !wet[i];

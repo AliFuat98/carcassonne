@@ -76,26 +76,43 @@ RH = raw_height(RX, RY)
 RH = np.convolve(np.concatenate([RH[-60:], RH, RH[:60]]), k / k.sum(), "valid")
 
 
-# --- petrol station lot, on the outer side of a flat straight ------------------------------
-STATION_I = 1240
-STX, STY = RX[STATION_I + 2] - RX[STATION_I - 2], RY[STATION_I + 2] - RY[STATION_I - 2]
-STX, STY = STX / math.hypot(STX, STY), STY / math.hypot(STX, STY)
-ST = np.array([RX[STATION_I] + STY * 13.5, RY[STATION_I] - STX * 13.5])
+# --- two flat lots on the outer side of the road: petrol station and village -----------------
+# The road between them is closed, so the way from one to the other is the long one, about 570 m.
+STATION_I, VILLAGE_I, CLOSED_I = 1240, 1020, 1128
 
 
-def lot(x, y, margin=0.0):
-    """Distance outside the station's rectangle, 0 inside."""
-    a = np.abs((x - ST[0]) * STX + (y - ST[1]) * STY) - 10.5 - margin
-    b = np.abs((x - ST[0]) * STY - (y - ST[1]) * STX + 1.0) - 10 - margin
-    return np.hypot(np.maximum(a, 0), np.maximum(b, 0))
+class Lot:
+    def __init__(self, i):
+        x, y = RX[i + 2] - RX[i - 2], RY[i + 2] - RY[i - 2]
+        self.i, self.x, self.y = i, x / math.hypot(x, y), y / math.hypot(x, y)  # along the road
+        self.at = (RX[i] + self.y * 13.5, RY[i] - self.x * 13.5)
+
+    def outside(self, x, y):
+        """Distance outside its rectangle, 0 inside."""
+        a = np.abs((x - self.at[0]) * self.x + (y - self.at[1]) * self.y) - 10.5
+        b = np.abs((x - self.at[0]) * self.y - (y - self.at[1]) * self.x + 1.0) - 10
+        return np.hypot(np.maximum(a, 0), np.maximum(b, 0))
+
+    def pose(self):
+        """For Unity."""
+        return dict(x=round(float(-self.at[0]), 3), y=round(float(RH[self.i]) - .06, 3), z=round(float(-self.at[1]), 3), yaw=round(math.degrees(math.atan2(self.y, -self.x)), 2))
+
+
+STATION, VILLAGE = LOTS = Lot(STATION_I), Lot(VILLAGE_I)
+
+
+def lot(x, y):
+    return np.minimum(STATION.outside(x, y), VILLAGE.outside(x, y))
 
 
 def height(x, y):
     d, i = road_dist(x, y)
     w = 1 - sstep(4.5, 17, d)
     h = raw_height(x, y) * (1 - w) + (RH[i] - .06) * w
-    p = (1 - sstep(0, 9, lot(x, y))) * sstep(3.5, 6.5, d)
-    return h * (1 - p) + (RH[STATION_I] - .06) * p
+    for l in LOTS:
+        p = (1 - sstep(0, 9, l.outside(x, y))) * sstep(3.5, 6.5, d)
+        h = h * (1 - p) + (RH[l.i] - .06) * p
+    return h
 
 
 SPAWN_I = 1440 * 5 // 8
@@ -131,9 +148,9 @@ def beside(q, off):
 
 
 def plain(q, room):
-    """Away from the start and the station, where people walk and park."""
+    """Away from the station and the village, where people walk and park."""
     x, y = RX[q % 1440], RY[q % 1440]
-    return math.hypot(x - SP[0], y - SP[1]) > 24 + room and float(lot(np.array([x]), np.array([y]))[0]) > 9 + room
+    return float(lot(np.array([x]), np.array([y]))[0]) > 9 + room
 
 
 # The loop in 24 stretches: smooth ones to breathe, then rough ones. Steps along it are about half a metre.
@@ -169,7 +186,7 @@ def surface(x, y):
     """Height of the road's own shape above the smooth terrain."""
     d, _ = road_dist(x, y)
     mask = (1 - sstep(2.9, ROAD_EDGE, d))
-    calm = sstep(13, 22, np.hypot(x - SP[0], y - SP[1])) * sstep(2, 8, lot(x, y))
+    calm = sstep(2, 8, lot(x, y))
     h = .095 * (fbm(x / 1.9, y / 1.9, 120, 2) - .5) + .13 * (fbm(x / 6.5, y / 6.5, 130, 2) - .5)
     h = h - .035 * np.exp(-((d - .8) / .30) ** 2) * (.5 + fbm(x / 14, y / 14, 140, 2))
     for q, height in HUMPS:
@@ -477,13 +494,25 @@ def jump():
     return ps
 
 
+def barrier():
+    """Closed road: a striped board on two trestles."""
+    ps = []
+    for x in (-1.1, 1.1):
+        for s in (-1, 1):
+            ps.append(box("leg", (x, s * .20, .52), (.08, .06, 1.12), "ochre", .01, 1, rot=(s * 20, 0, 0)))
+    for z, h in ((.98, .26), (.52, .16)):
+        for k in range(9):
+            ps.append(box("b", (-1.36 + k * .34, -.10 if z > .9 else -.24, z), (.338, .04, h), "wine" if k % 2 else "cream:2", .006, 1))
+    return ps
+
+
 for o in list(bpy.data.objects):
     o.hide_set(True)
 props = {
     "Pine_A": pine(7.5, 5, "teal", 1), "Pine_B": pine(5.4, 4, "teal", 4), "Broad_A": broad(5.6, "olive", 2),
     "Broad_B": broad(4.6, "gold", 5), "Broad_C": broad(5.0, "terra", 8), "Poplar": poplar(8.6, "moss", 3),
     "Rock_A": rock(1, (.9, .7, .55)), "Rock_B": rock(2, (.55, .62, .42)), "Rock_C": rock(5, (1.7, 1.3, 1.25)),
-    "Bush_A": bush("olive", 1), "Bush_B": bush("moss", 4), "Fence": fence(), "Sign": sign(), "Ramp": jump(),
+    "Bush_A": bush("olive", 1), "Bush_B": bush("moss", 4), "Fence": fence(), "Sign": sign(), "Ramp": jump(), "Barrier": barrier(),
 }
 final = []
 for n, ps in props.items():
@@ -509,7 +538,7 @@ def put(kind, x, y, yaw=None, scale=1.0, sink=.05, rad=1.0, z=None):
 
 def free(x, y, rad, road):
     d = float(road_dist(np.array([x]), np.array([y]))[0][0])
-    return d > road and math.hypot(x - SP[0], y - SP[1]) > 13 and all((x - a) ** 2 + (y - b) ** 2 > (rad + c) ** 2 for a, b, c in taken)
+    return d > road and all((x - a) ** 2 + (y - b) ** 2 > (rad + c) ** 2 for a, b, c in taken)
 
 
 def heading(dx, dy):
@@ -539,6 +568,17 @@ for q in (SPAWN_I + 34, 330, 700, 1080):
 for x, y, a in ((18, -30, 40), (-34, 22, 200)):
     put("Ramp", x, y, a, 1, .05, 5)
 
+# a rockfall closes the short way: across the road, up the slope and some way into the valley
+for off in np.arange(-34, 30, 3.1):
+    x, y = beside(CLOSED_I, off)
+    k = rng.uniform(1.15, 1.6)
+    put("Rock_C", x + rng.uniform(-.6, .6), y + rng.uniform(-.6, .6), None, k, .25, 2)
+for i in (CLOSED_I - 16, CLOSED_I + 16):
+    tx, ty = tangent(i)
+    for off in (-1.7, 1.7):
+        x, y = beside(i, off)
+        put("Barrier", x, y, heading(tx, ty) + (180 if i < CLOSED_I else 0), 1, .02, 2)
+
 grove = lambda x, y: float(fbm(np.array([x / 38]), np.array([y / 38]), 91, 2)[0])
 for kinds, count, rad, road, thr, lim in (
         (["Pine_A", "Pine_B", "Pine_A", "Broad_A"], 250, 2.0, 9, .55, 205),
@@ -555,10 +595,11 @@ for kinds, count, rad, road, thr, lim in (
         done += 1
 
 out = [o for o in out if lot(-o["x"], -o["z"]) > (3.5 if o["kind"][:4] in ("Pine", "Broa", "Popl") else 1.5)]
-tx, ty = tangent(SPAWN_I)
+# the lorry waits in the village yard, its nose toward the open side of the road
+PARK = (VILLAGE.at[0] - VILLAGE.y * 5.2 - VILLAGE.x * .5, VILLAGE.at[1] + VILLAGE.x * 5.2 - VILLAGE.y * .5)
+tx, ty = -VILLAGE.x, -VILLAGE.y
 wp = [(round(-RX[i], 2), round(float(RH[i]), 2), round(-RY[i], 2)) for i in range(0, 1440, 12)]
-data = dict(spawn=dict(x=float(-SP[0]), y=float(RH[SPAWN_I]), z=float(-SP[1]), yaw=heading(tx, ty)),
-            station=dict(x=round(float(-ST[0]), 3), y=round(float(RH[STATION_I]) - .06, 3), z=round(float(-ST[1]), 3), yaw=round(heading(-STY, STX), 2)),
+data = dict(spawn=dict(x=float(-PARK[0]), y=float(ground(*PARK)), z=float(-PARK[1]), yaw=heading(tx, ty)), station=STATION.pose(), village=VILLAGE.pose(),
             road=[dict(x=a, y=b, z=c) for a, b, c in wp], puddles=water, items=out)
 with open(os.path.join(ART, "World.json"), "w") as f:
     json.dump(data, f, separators=(",", ":"))
@@ -598,6 +639,7 @@ if p:
         o.rotation_euler[2] = -math.radians(it["yaw"])
         o.scale = [it["scale"]] * 3
         link_(o)
+    SP = PARK
     sz = ground(*SP)
     render_preview(p + "_land", [((SP[0] - tx * 14, SP[1] - ty * 14, sz + 4), (SP[0] + tx * 12, SP[1] + ty * 12, sz + 1), 26),
                                  ((0, -300, 230), (0, -10, 0), 32)], (1100, 700))

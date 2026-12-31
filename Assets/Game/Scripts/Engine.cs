@@ -11,14 +11,14 @@ namespace Yol
     public class Engine
     {
         [Tooltip("Peak torque at the crankshaft, Nm")]
-        public float Torque = 145;
+        public float Torque = 168;
         public float Idle = 850, Redline = 5000;
         public float[] Gears = { 3.4f, 2.0f, 1.35f, 1.0f };
-        public float ReverseGear = 3.4f, FinalDrive = 5.3f;
+        public float ReverseGear = 3.4f, FinalDrive = 8.4f;
         [Tooltip("No drive for this long while the gear changes")]
         public float ShiftSeconds = .3f;
         [Tooltip("Slowing torque with the foot off the gas, Nm at the crankshaft")]
-        public float Braking = 12;
+        public float Braking = 14;
 
         /// -1 reverse, 1 and up forward.
         public int Gear { get; private set; } = 1;

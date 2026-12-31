@@ -10,7 +10,9 @@
                     <ui:VisualElement name="progress" class="prompt__progress hidden"><ui:VisualElement name="progressFill" class="prompt__fill" /></ui:VisualElement>
                 </ui:VisualElement>
             </ui:VisualElement>
+            <ui:VisualElement name="balance" class="balance hidden" picking-mode="Ignore"><ui:VisualElement class="balance__middle" /><ui:VisualElement name="ball" class="balance__ball" /></ui:VisualElement>
             <ui:Label name="count" class="count" />
+            <ui:Label name="money" class="money" />
             <ui:VisualElement name="needs" class="needs" picking-mode="Ignore">
                 <ui:VisualElement class="need"><ui:Label text="Tokluk" class="need__name" /><ui:VisualElement class="need__bar"><ui:VisualElement name="food" class="need__fill need__fill--food" /></ui:VisualElement></ui:VisualElement>
                 <ui:VisualElement class="need"><ui:Label text="Su" class="need__name" /><ui:VisualElement class="need__bar"><ui:VisualElement name="water" class="need__fill need__fill--water" /></ui:VisualElement></ui:VisualElement>
@@ -23,11 +25,13 @@
             </ui:VisualElement>
             <ui:VisualElement name="speedBox" class="speed hidden">
                 <ui:Label name="carState" class="car-state hidden" />
+                <ui:VisualElement name="driveOnly">
                 <ui:VisualElement class="row speed__row">
                     <ui:Label name="speed" text="0" class="speed__value" />
                     <ui:Label text="km/sa" class="speed__unit" />
                 </ui:VisualElement>
                 <ui:VisualElement class="fuel"><ui:Label name="fuelText" text="Benzin" class="fuel__name" /><ui:VisualElement class="need__bar fuel__bar"><ui:VisualElement name="fuel" class="need__fill need__fill--fuel" /></ui:VisualElement></ui:VisualElement>
+                </ui:VisualElement>
             </ui:VisualElement>
             <ui:VisualElement name="down" class="down hidden" picking-mode="Ignore">
                 <ui:Label text="Bayıldın" class="down__name" />
@@ -38,7 +42,7 @@
         <ui:VisualElement name="title" class="screen title" picking-mode="Ignore">
             <ui:VisualElement class="title__panel">
                 <ui:Label text="Yola Çık" class="title__name" />
-                <ui:Label text="Dört arkadaş, bir araba." class="title__sub" />
+                <ui:Label text="Dört arkadaş, bir kamyon, bir kasa yük." class="title__sub" />
                 <ui:Button name="host" text="Oyun kur" class="button button--primary" />
                 <ui:VisualElement name="steamMenu">
                     <ui:Label text="Arkadaşlarının oyunları" class="label" />

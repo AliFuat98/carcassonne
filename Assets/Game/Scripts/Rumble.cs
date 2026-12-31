@@ -16,7 +16,7 @@ namespace Yol
         {
             Heavy = Fine = 0;
             var me = Player.Local;
-            if (GameInput.Playing && GameInput.UsingPad && me && me.Car && !me.Down) Feel(me);
+            if (GameInput.Playing && GameInput.UsingPad && me && me.Ride && !me.Down) Feel(me);
             var pad = Gamepad.current;
             if (pad == null || Mathf.Abs(Heavy - sentHeavy) < .01f && Mathf.Abs(Fine - sentFine) < .01f) return;
             pad.SetMotorSpeeds(sentHeavy = Heavy, sentFine = Fine);
@@ -24,11 +24,11 @@ namespace Yol
 
         static void Feel(Player me)
         {
-            var fx = me.Car.Effects;
+            var fx = me.Ride.Effects;
             bool driving = me.SeatIndex == 0;
             // The driver has the car in their hands, passengers only get the knocks.
             float slide = driving ? fx.Slip : 0;
-            float crank = me.Car.Motor == EngineState.Cranking ? .22f : 0;
+            float crank = me.Ride.Motor == EngineState.Cranking ? .22f : 0;
             Heavy = Mathf.Max(me.Feel.Trauma, fx.Kick * (driving ? .6f : .3f), slide * .22f, crank);
             Fine = Mathf.Max(me.Feel.Trauma * .7f, slide * .5f, crank * .6f);
             Heavy = Mathf.Clamp01(Heavy) * Options.Rumble;

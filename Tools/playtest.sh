@@ -1,12 +1,13 @@
 #!/bin/bash
 # Playtest on this machine (needs a test build: Tools/unity.sh BuildTest).
-# Usage: Tools/playtest.sh <output folder> [coop|solo|bench|sweep|walk|drive|road|car|feel|goods|rescue|spawn|steam|steamroom]
+# Usage: Tools/playtest.sh <output folder> [coop|solo|bench|sweep|walk|drive|road|car|feel|bed|goods|rescue|spawn|steam|steamroom]
 #   bench: cost of a frame from fixed views, with pictures. sweep: the same for single graphics settings. Run them alone.
 #   walk: pictures of the waddle, and how little of it the walker's own view feels.
 #   drive: gears, grip, slides, sound and dust; HANDLING lines are measurements to tune by.
 #   road: bumps, puddles, camera movement, and a crash with a passenger.
 #   car: the view from the seats, steady prompts, trunk, flat tyre, wheel change, engine repair.
 #   feel: starting and stalling, a full car, a made-up gamepad.
+#   bed: loading, holding and tying down goods, drives at three speeds, and a friend who holds.
 #   goods: one player uses every item, the station and the jerrycan. rescue: two players help each other.
 #   goods and rescue use their own ports, so they can run next to the others.
 #   steam: the coop test over Steam's sockets. steamroom: opens a real Steam room. Both need Steam running.
@@ -47,6 +48,14 @@ elif [ $MODE = feel ]; then
     [ $r = pad ] && sleep 3 # opens last: menus only listen to a gamepad while their window has the focus
     ARGS="-nosteam -port $P"; P=$((P + 1)); run $r $r 1280 720; LOGS="$LOGS $OUT/$r.log"
   done
+elif [ $MODE = bed ]; then
+  # eight windows side by side, about a minute and a half
+  LOGS=; P=7850
+  for r in bed bedride1 bedride2 bedride3 bedtrip bedtriptied; do
+    ARGS="-nosteam -port $P"; P=$((P + 1)); run $r $r 1280 720; LOGS="$LOGS $OUT/$r.log"
+  done
+  ARGS="-nosteam -port $P"; run haul haul 1280 720; run hauljoin hauljoin 1280 720
+  LOGS="$LOGS $OUT/haul.log $OUT/hauljoin.log"
 elif [ $MODE = goods ]; then
   ARGS="-nosteam -port 7801"; run goods goods 1920 1080; LOGS="$OUT/goods.log"
 elif [ $MODE = rescue ]; then

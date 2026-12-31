@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace Yol
 {
-    /// Which car and seat a player is in. Index -1 means on foot.
+    /// Which car and seat a player is in. Index -1 means on foot, Car.BedPlace on the bed of the truck.
     public struct SeatRef : INetworkSerializable, IEquatable<SeatRef>
     {
         public NetworkBehaviourReference Car;
@@ -38,21 +38,25 @@ namespace Yol
         public float Reach = 2.4f;
         public CameraFeel Feel = new();
 
-        const float BlendTime = .5f, ServerReach = 3.6f, MaxExitSpeed = 2.5f, StepBack = .25f;
+        const float MostTurn = 152, /* far enough to see the crew through the window behind the seats */ BlendTime = .5f, ServerReach = 3.6f, MaxExitSpeed = 2.5f, StepBack = .25f;
 
         readonly NetworkVariable<SeatRef> seat = new(SeatRef.None);
         readonly NetworkVariable<byte> slot = new();
         readonly NetworkVariable<Vector2> look = new(default, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
 
+        /// The truck, while sitting in its cab. And while standing on its bed. And either.
         public Car Car { get; private set; }
+        public Car Bed { get; private set; }
+        public Car Ride => Car ? Car : Bed;
+        public BedRider Rider { get; private set; }
         public int SeatIndex { get; private set; } = -1;
         public int Slot => slot.Value;
         public Inventory Inventory { get; private set; }
         public Needs Needs { get; private set; }
         public bool Down => Needs.Down;
-        public float Speed => velocity.magnitude;
+        public float Speed => Bed ? Rider.Speed.magnitude : velocity.magnitude;
         /// Where this player is looking, on every computer.
-        public Quaternion Aim => Car ? Car.transform.rotation * Quaternion.Euler(look.Value.y, look.Value.x, 0) : Quaternion.Euler(look.Value.y, look.Value.x, 0);
+        public Quaternion Aim => Ride ? Ride.transform.rotation * Quaternion.Euler(look.Value.y, look.Value.x, 0) : Quaternion.Euler(look.Value.y, look.Value.x, 0);
         public string Prompt { get; private set; }
         public bool PromptUsable { get; private set; }
         public Interactable Target { get; private set; }
@@ -60,6 +64,9 @@ namespace Yol
         public float Progress { get; private set; }
         /// Friend under the crosshair, for feeding and giving.
         public Player Friend { get; private set; }
+        /// Left mouse and F on the goods under the crosshair, for the screen; null when they do nothing.
+        public string LiftText { get; private set; }
+        public string StrapText { get; private set; }
 
         CharacterController cc;
         Camera cam;
@@ -74,7 +81,8 @@ namespace Yol
         Interactable workTarget;
         Vector3? wakePoint;
         Vector3 seatedEye;      // in the car's space, before the head sways
-        bool doorsOffered = true;
+        bool doorsOffered = true, arrived;
+        Quaternion lying = Quaternion.identity;
         Interactable aimBox;    // what others aim at to help or feed this player
         static readonly Collider[] around = new Collider[16];
         static readonly RaycastHit[] hits = new RaycastHit[16];
@@ -96,6 +104,7 @@ namespace Yol
         {
             Inventory = GetComponent<Inventory>();
             Needs = GetComponent<Needs>();
+            Rider = GetComponent<BedRider>();
             cc = GetComponent<CharacterController>();
             aimBox = GetComponentInChildren<Interactable>();
             // An enabled controller remembers where the prefab was created (the world origin) and drags the
@@ -143,28 +152,57 @@ namespace Yol
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
         void ToggleTrunkRpc(NetworkBehaviourReference carRef)
         {
-            if (Down || seat.Value.Index >= 0 || !carRef.TryGet(out Car car) || !Behind(car)) return;
+            if (Down || seat.Value.Index >= 0 || !carRef.TryGet(out Car car) || !AtLocker(car)) return;
             car.ServerToggleTrunk();
-            ReachTrunkRpc(carRef);
+            ReachTrunkRpc(carRef, false);
         }
 
         [Rpc(SendTo.Everyone)]
-        void ReachTrunkRpc(NetworkBehaviourReference carRef)
+        void ReachTrunkRpc(NetworkBehaviourReference carRef, bool gate)
         {
-            if (carRef.TryGet(out Car car)) Body.Reach(car.TailgateHandle, 1);
+            if (carRef.TryGet(out Car car)) Body.Reach(gate ? car.GateHandle : car.HatchHandle, 1);
         }
 
-        /// Standing at the back bumper.
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        void ToggleGateRpc(NetworkBehaviourReference carRef)
+        {
+            if (Down || Car || !carRef.TryGet(out Car car) || !Behind(car) && !(Bed == car && Rider.Feet.z < CarCargo.Back + 1.8f)) return;
+            car.ServerToggleGate();
+            ReachTrunkRpc(carRef, true);
+        }
+
+        /// Hand in the goods in both hands at a depot.
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        void DeliverRpc(int depot)
+        {
+            var it = Inventory.Hands;
+            if (Down || Ride || !it || depot < 0 || depot >= Station.Instance.Depots.Length) return;
+            if (Vector3.Distance(transform.position + Vector3.up, Station.Instance.Depots[depot].transform.position) < ServerReach) Trade.Instance.ServerDeliver(it, depot, this);
+        }
+
+        /// Standing behind the bed.
         bool Behind(Car car)
         {
             Vector3 l = car.transform.InverseTransformPoint(transform.position);
-            return l.z is < -1.8f and > -4.6f && Mathf.Abs(l.x) < 1.9f;
+            return !Bed && l.z is < -3.4f and > -6.2f && Mathf.Abs(l.x) < 1.9f;
+        }
+
+        /// Standing on the right, in front of the tool locker.
+        bool AtLocker(Car car)
+        {
+            Vector3 l = car.transform.InverseTransformPoint(transform.position);
+            return !Bed && l.x is > .8f and < 3.4f && l.z is < 1.3f and > -2.6f;
         }
 
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
         void SitRpc(NetworkBehaviourReference carRef, int i)
         {
-            if (seat.Value.Index >= 0 || !carRef.TryGet(out Car car) || i < 0 || i >= Car.Seats) return;
+            if (seat.Value.Index >= 0 || !carRef.TryGet(out Car car) || i < 0 || i > Car.BedPlace) return;
+            if (i == Car.BedPlace)
+            {
+                if (!Down && Behind(car) && car.Velocity.magnitude < MaxExitSpeed) seat.Value = new SeatRef { Car = car, Index = (sbyte)i };
+                return;
+            }
             if (Down || !car.IsDoorOpen(i) || car.Occupant(i) || Inventory.Hands && (i == 0 || Inventory.Hands.Kind == ItemKind.Wheel)) return;
             if (Vector3.Distance(transform.position + Vector3.up, car.SeatAnchors[i].position) > ServerReach) return;
             seat.Value = new SeatRef { Car = car, Index = (sbyte)i };
@@ -176,6 +214,7 @@ namespace Yol
         {
             int i = seat.Value.Index;
             if (i < 0 || !seat.Value.Car.TryGet(out Car car)) return;
+            if (i == Car.BedPlace) { ServerLeaveSeat(); return; } // may also fall off
             if (Down || !car.IsDoorOpen(i) || car.Velocity.magnitude > MaxExitSpeed + 1) return;
             ServerLeaveSeat();
         }
@@ -193,7 +232,7 @@ namespace Yol
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
         void PullOutRpc(NetworkBehaviourReference friendRef)
         {
-            if (Down || Car || !friendRef.TryGet(out Player friend) || !friend.Down || !friend.Car) return;
+            if (Down || Ride || !friendRef.TryGet(out Player friend) || !friend.Down || !friend.Car) return;
             if (!friend.Car.IsDoorOpen(friend.SeatIndex) || Vector3.Distance(transform.position, friend.transform.position) > ServerReach) return;
             friend.ServerLeaveSeat();
         }
@@ -213,13 +252,16 @@ namespace Yol
             Body.Reach(inside ? car.HandlesInside[i] : car.HandlesOutside[i], inside ? i % 2 : 1);
         }
 
+        /// Which way the local player looks, relative to what they are standing or sitting in.
+        public float ViewYaw => yaw;
+
         // --- owner input -----------------------------------------------------------------------------
 
         void Update()
         {
             if (!IsSpawned || !IsOwner) return;
             SyncSeat();
-            if (wakePoint is { } wake && !Car)
+            if (wakePoint is { } wake && !Ride)
             {
                 wakePoint = null;
                 Teleport(wake);
@@ -228,11 +270,14 @@ namespace Yol
             }
             var f = GameInput.Read(Car && SeatIndex == 0);
             if (Down) f = new InputFrame { Look = f.Look };
+            if (Bed) Rider.Hold(ref f, yaw, Time.deltaTime);
             yaw += f.Look.x;
             pitch = Mathf.Clamp(pitch - f.Look.y, -80, Car ? 72 : 84);
+            // Whoever holds something looks up over it, to see the next bend coming.
+            if (Rider.Holding) pitch = Mathf.Lerp(pitch, 8, 1 - Mathf.Exp(-3 * Time.deltaTime));
             if (Car)
             {
-                yaw = Mathf.Clamp(yaw, -125, 125);
+                yaw = Mathf.Clamp(yaw, -MostTurn, MostTurn);
                 if (SeatIndex == 0 && Car.IsOwner)
                 {
                     Car.Drive(f.Move, f.Handbrake, f.Engine);
@@ -242,7 +287,8 @@ namespace Yol
             else
             {
                 yaw = Mathf.Repeat(yaw, 360);
-                Walk(f, Time.deltaTime);
+                if (Bed) Rider.Walk(Bed, f, yaw, Time.deltaTime);
+                else Walk(f, Time.deltaTime);
             }
             var q = new Vector2(Mathf.Round(yaw * 2) / 2, Mathf.Round(pitch * 2) / 2);
             if (look.Value != q) look.Value = q;
@@ -252,6 +298,12 @@ namespace Yol
             {
                 Progress = worked = 0;
                 if (f.Interact && Target && PromptUsable) Interact();
+                else if (f.Interact && putDown is { } spot && PromptUsable) Rider.PlaceRpc(Bed, spot, putTurn);
+            }
+            if (Bed && Target && Target.Item && Target.Item.InBed)
+            {
+                if (f.Use && LiftText != null) { Inventory.TakeRpc(Target.Item); f.Use = false; }
+                if (f.Engine && StrapText != null) Rider.StrapRpc(Target.Item);
             }
             if (!f.Hold) workDone = false;
             Inventory.OwnerUpdate(f, Friend);
@@ -261,7 +313,7 @@ namespace Yol
         {
             // Someone lying on the ground only turns their eyes.
             if (!Down) transform.rotation = Quaternion.Euler(0, yaw, 0);
-            Vector3 wish = transform.rotation * Vector3.ClampMagnitude(new Vector3(f.Move.x, 0, f.Move.y), 1) * (f.Sprint && !Inventory.Hands ? SprintSpeed : WalkSpeed);
+            Vector3 wish = transform.rotation * Vector3.ClampMagnitude(new Vector3(f.Move.x, 0, f.Move.y), 1) * (f.Sprint && !Inventory.Hands ? SprintSpeed : WalkSpeed) * (Inventory.Hands ? 1 - Inventory.Hands.Info.Weight / 140 : 1);
             planar = Vector3.Lerp(planar, wish, 1 - Mathf.Exp(-(cc.isGrounded ? 12 : 2.5f) * dt));
             if (cc.isGrounded)
             {
@@ -280,7 +332,7 @@ namespace Yol
         {
             foreach (var car in GameSession.Cars)
             {
-                if (!car || (car.transform.position - transform.position).sqrMagnitude > 25) continue;
+                if (!car || (car.transform.position - transform.position).sqrMagnitude > 49) continue;
                 foreach (var c in car.BodyColliders)
                 {
                     if (!Physics.ComputePenetration(Capsule, transform.position, transform.rotation, c, c.transform.position, c.transform.rotation, out var dir, out float dist)) continue;
@@ -314,8 +366,11 @@ namespace Yol
             PromptUsable = false;
             Friend = null;
             work = 0;
-            if (!cam || blend < 1 || Down) return;
+            putDown = null;
+            LiftText = StrapText = null;
+            if (!cam || blend < 1 || Down || Rider.Holding) return;
             if (Car) { FindTargetSeated(last); return; }
+            if (Bed) { FindTargetInBed(last); return; }
             float wall = Physics.Raycast(cam.transform.position, cam.transform.forward, out var solid, Reach, groundMask, QueryTriggerInteraction.Ignore) ? solid.distance + .3f : Reach;
             // From a step behind the eye: a ray does not see a trigger it starts in, like an open door right in front.
             int n = Physics.RaycastNonAlloc(cam.transform.position - cam.transform.forward * StepBack, cam.transform.forward, hits, Reach + StepBack, interactMask, QueryTriggerInteraction.Collide);
@@ -328,7 +383,7 @@ namespace Yol
                 if (it.Player && it.Player != this && !it.Player.Down) { Friend = it.Player; continue; }
                 // An open door is seen through its own doorway, so the panel wins over the gap. Someone who
                 // fainted wins over the seat around them, what lies in the trunk over the trunk, and anything over a bush.
-                float d = away + (it.Kind is InteractKind.Doorway or InteractKind.Bush or InteractKind.Trunk ? Reach : it.Kind == InteractKind.Player ? -Reach : 0);
+                float d = away + (it.Kind is InteractKind.Doorway or InteractKind.Bush or InteractKind.Trunk or InteractKind.Bed ? Reach : it.Kind == InteractKind.Player ? -Reach : it.Kind == InteractKind.Wheel ? .8f /* the jack stands behind it */ : 0);
                 if (d < best && Offer(it)) best = d;
             }
             if (Target) return;
@@ -367,6 +422,78 @@ namespace Yol
                 else if (d - Reach < best && Offer(p.aimBox)) best = d - Reach;
             }
         }
+
+        Vector2? putDown;
+        byte putTurn;
+
+        /// On the bed, for the same reason: everything is looked up in the truck's own space.
+        void FindTargetInBed(Interactable last)
+        {
+            Transform c = Bed.transform;
+            Vector3 dir = Quaternion.Euler(pitch, yaw, 0) * Vector3.forward, eye = Rider.Feet + Vector3.up * (CarCargo.Floor + Body.EyeHeight);
+            Vector3 worldEye = c.TransformPoint(eye), worldDir = c.rotation * dir;
+            float best = float.MaxValue;
+            foreach (var p in All)
+            {
+                if (p == this || p.Bed != Bed || !p.aimBox || !Along(p.aimBox, worldEye, worldDir, p.aimBox == last ? .05f : 0, out float d)) continue;
+                if (!p.Down) Friend = p;
+                else if (d - Reach < best && Offer(p.aimBox)) best = d - Reach;
+            }
+            var hands = Inventory.Hands;
+            if (hands && hands.Info.Goods)
+            {
+                // Down in front of the feet, turned the way its owner stands.
+                putTurn = (byte)(Mathf.RoundToInt(yaw / 90) & 3);
+                Vector3 ahead = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+                Vector2 half = BedPose.Half(hands.Info, putTurn, 0);
+                float away = BedRider.Radius + .06f + Mathf.Lerp(half.x, half.y, Mathf.Abs(ahead.z));
+                var wish = new Vector2(Rider.Feet.x + ahead.x * away, Rider.Feet.z + ahead.z * away);
+                bool room = Bed.Cargo.FindSpot(hands, wish, putTurn, BedRider.PlaceReach(true), CarCargo.Front, out _);
+                if (best == float.MaxValue && !LooksAtGate(eye, dir)) (putDown, Prompt, PromptUsable) = (wish, room ? "Buraya koy" : "Burada yer yok", room);
+            }
+            else if (!hands)
+                foreach (var it in Item.All)
+                {
+                    if (!Bed.Cargo.Has(it) || !it.Trigger) continue;
+                    var pose = it.Bed;
+                    Vector2 h = pose.HalfOf(it.Info);
+                    float tall = pose.TallOf(it.Info);
+                    var box = new Bounds(new Vector3(pose.At.x, CarCargo.Floor + pose.Y / 100f + tall / 2, pose.At.y), new Vector3(h.x * 2, tall, h.y * 2));
+                    if (last && last.Item == it) box.Expand(.06f);
+                    if (!box.IntersectRay(new Ray(eye, dir), out float d) || d > Reach || d >= best) continue;
+                    if (Offer(it.Trigger.GetComponent<Interactable>())) best = d;
+                }
+            if (putDown != null) return;
+            if (Target && Target.Item is { } goods && goods.InBed)
+            {
+                LiftText = "kaldır";
+                bool still = Bed.Velocity.magnitude < BedRider.StrapSpeed;
+                if (goods.Bed.Fallen != 0) { }
+                else if (goods.Bed.Strap > 95) StrapText = "kayışı çöz";
+                else if (goods.Bed.Strap > 0) StrapText = "kayışı sık";
+                else if (Bed.Cargo.FreeStraps > 0) StrapText = still ? "kayışla bağla" : null;
+                return;
+            }
+            foreach (var it in Bed.Spots)
+            {
+                if (it.Kind is not (InteractKind.Gate or InteractKind.Bed)) continue;
+                float d;
+                if (it.Kind == InteractKind.Gate ? !AlongGate(eye, dir, it == last ? .05f : 0, out d) : !Along(it, worldEye, worldDir, it == last ? .05f : 0, out d)) continue;
+                if (it.Kind == InteractKind.Bed) d += Reach;
+                if (d < best && Offer(it)) best = d;
+            }
+        }
+
+        bool LooksAtGate(Vector3 eye, Vector3 dir)
+        {
+            foreach (var it in Bed.Spots)
+                if (it.Kind == InteractKind.Gate && AlongGate(eye, dir, 0, out _)) return Offer(it);
+            return false;
+        }
+
+        /// From the bed the tailgate answers where it stands when shut, also while it hangs down out of sight.
+        bool AlongGate(Vector3 eye, Vector3 dir, float extra, out float distance) =>
+            new Bounds(new Vector3(0, CarCargo.Floor + .33f, CarCargo.Back), new Vector3(2.0f, .68f, .16f) + Vector3.one * (2 * extra)).IntersectRay(new Ray(eye, dir), out distance) && distance < Reach;
 
         /// Distance to a box trigger where it is drawn right now, not where physics last had it.
         bool Along(Interactable it, Vector3 eye, Vector3 dir, float extra, out float distance)
@@ -407,6 +534,7 @@ namespace Yol
             bool open = it.Kind <= InteractKind.Doorway && it.Car.IsDoorOpen(it.Index);
             Item hands = Inventory.Hands, can = Inventory.Can;
             if (Car && it.Kind > InteractKind.Doorway && it.Kind != InteractKind.Player) return false;
+            if (Bed && it.Kind is not (InteractKind.Item or InteractKind.Player or InteractKind.Gate or InteractKind.Bed)) return false;
             switch (it.Kind)
             {
                 case InteractKind.Door:
@@ -422,32 +550,84 @@ namespace Yol
                 case InteractKind.Doorway:
                     if (Car != it.Car || it.Index != SeatIndex || !open) return false;
                     usable = Car.Velocity.magnitude < MaxExitSpeed;
-                    text = usable ? "Arabadan in" : "İnmek için yavaşla";
+                    text = usable ? "Kamyondan in" : "İnmek için yavaşla";
                     return true;
                 case InteractKind.Item:
                     var item = it.Item;
+                    if (item.InBed)
+                    {
+                        string whole = $"%{item.Amount * 100:0} sağlam";
+                        if (Bed)
+                        {
+                            bool fallen = item.Bed.Fallen != 0;
+                            text = fallen ? $"{item.Name} devrik, dikelt" : $"{item.Name} ({whole}): tut";
+                            if (fallen) seconds = 1.2f;
+                            return true;
+                        }
+                        // From the ground, over the lowered tailgate. With goods in the hands the bed itself answers.
+                        if (!item.Car || !item.Car.GateOpen || !Behind(item.Car) || hands && hands.Info.Goods) return false;
+                        usable = !hands;
+                        text = hands ? "Ellerin dolu" : $"{item.Info.Take} ({whole})";
+                        return true;
+                    }
                     if (item.Kind == ItemKind.Bag) usable = !Inventory.Bag;
                     else if (!item.Info.Big) usable = Inventory.FreeSlot() >= 0;
                     if (item.Place.Where == ItemWhere.OnCar)
                     {
                         // With nothing free to take it, the trunk itself answers: put something in.
-                        if (!item.Car || !item.Car.TrunkOpen || hands || !usable) return false;
+                        if (!item.Car || !item.Car.InReach(item.Place.Index) || hands || !usable) return false;
                     }
                     text = usable ? item.Name == "Patlak teker" ? "Patlak tekeri al" : item.Info.Take
                         : item.Kind == ItemKind.Bag ? "Zaten çantan var" : Inventory.Bag ? "Çantan dolu" : "Ceplerin dolu, bir çanta bul";
                     if (hands) (usable, text) = (false, "Ellerin dolu");
                     if (item.Place.Where == ItemWhere.UnderCar && item.Car && !item.Car.Damage.Mounted(item.Place.Index)) (usable, text) = (false, "Önce tekeri tak");
                     return true;
-                case InteractKind.Tailgate:
+                case InteractKind.Hatch:
+                    if (!AtLocker(it.Car)) return false;
+                    text = it.Car.TrunkOpen ? "Dolabı kapat" : "Alet dolabını aç";
+                    return true;
+                case InteractKind.Gate:
+                    if (!Bed && !Behind(it.Car)) return false;
+                    text = it.Car.GateOpen ? "Kapağı kapat" : "Kasa kapağını aç";
+                    return true;
+                case InteractKind.Bed:
+                    bool slow = it.Car.Velocity.magnitude < MaxExitSpeed;
+                    if (Bed)
+                    {
+                        if (Rider.Feet.z > CarCargo.Back + 1.1f) return false;
+                        usable = slow;
+                        text = slow ? "Kasadan in" : "İnmek için kamyon yavaşlamalı";
+                        return true;
+                    }
                     if (!Behind(it.Car)) return false;
-                    text = it.Car.TrunkOpen ? "Bagajı kapat" : "Bagajı aç";
+                    if (hands && hands.Info.Goods)
+                    {
+                        usable = it.Car.GateOpen && it.Car.Cargo.FindSpot(hands, LoadWish(it.Car), 0, BedRider.PlaceReach(false), BedRider.Deepest(false), out _);
+                        text = usable ? "Kasaya yükle" : it.Car.GateOpen ? "Arkada yer yok, yükü öne çekin" : "Önce kasa kapağını aç";
+                        return true;
+                    }
+                    usable = slow;
+                    text = slow ? "Kasaya çık" : "Kamyon durmalı";
+                    return true;
+                case InteractKind.Depot:
+                    string place = Trade.Places[it.Index];
+                    if (!hands || !hands.Info.Goods) (usable, text) = (false, $"{place} teslim masası: başka yerden gelen malı buraya getir");
+                    else if (hands.Origin == it.Index) (usable, text) = (false, $"Bu mal buranın, {Trade.Places[1 - it.Index]} alır");
+                    else text = $"Teslim et: {hands.Name}, %{hands.Amount * 100:0} sağlam, {hands.Info.Worth(hands.Amount)} lira";
                     return true;
                 case InteractKind.Trunk:
-                    if (!it.Car.TrunkOpen || !Behind(it.Car)) return false;
                     var load = Inventory.Held;
-                    if (!load) { text = "Bagajı kapat"; return true; }
+                    if (it.Index == 1)
+                    {
+                        if (!load || load.Kind != ItemKind.Wheel) return false;
+                        usable = it.Car.FreeTrunkSlot(ItemKind.Wheel) >= 0;
+                        text = usable ? "Yedek tekeri yerine koy" : "Yedek teker yeri dolu";
+                        return true;
+                    }
+                    if (!it.Car.TrunkOpen || !AtLocker(it.Car) || load && (load.Kind == ItemKind.Wheel || load.Info.Goods)) return false;
+                    if (!load) { text = "Dolabı kapat"; return true; }
                     usable = it.Car.FreeTrunkSlot(load.Kind) >= 0;
-                    text = usable ? $"Bagaja koy: {load.Name}" : load.Kind == ItemKind.Wheel ? "Bagajda tekere yer yok" : load.Kind == ItemKind.Jerrycan ? "Bagajda bidona yer yok" : "Bagaj dolu";
+                    text = usable ? $"Dolaba koy: {load.Name}" : load.Kind == ItemKind.Jerrycan ? "Dolapta bidona yer yok" : "Dolap dolu";
                     return true;
                 case InteractKind.Wheel: return DescribeWheel(it.Car, it.Index, hands, out text, out usable, out seconds);
                 case InteractKind.Hood:
@@ -455,7 +635,7 @@ namespace Yol
                     if (!damage.NeedsTools) return false;
                     bool kit = Inventory.Find(ItemKind.Tools), still = it.Car.Velocity.magnitude < .5f;
                     usable = kit && !hands && still;
-                    text = usable ? "Tamir et" : !still ? "Önce arabayı durdur" : !kit ? $"Motor %{damage.Engine * 100:0}, tamir takımı lazım" : "Ellerin dolu";
+                    text = usable ? "Tamir et" : !still ? "Önce kamyonu durdur" : !kit ? $"Motor %{damage.Engine * 100:0}, tamir takımı lazım" : "Ellerin dolu";
                     if (usable) seconds = Mathf.Lerp(6, 3, damage.Engine);
                     return true;
                 case InteractKind.Player:
@@ -465,7 +645,7 @@ namespace Yol
                         text = "Arkadaşını kaldır";
                         seconds = 3;
                     }
-                    else if (!Car && it.Player.Car && it.Player.Car.IsDoorOpen(it.Player.SeatIndex)) text = "Arkadaşını arabadan çıkar";
+                    else if (!Ride && it.Player.Car && it.Player.Car.IsDoorOpen(it.Player.SeatIndex)) text = "Arkadaşını kamyondan çıkar";
                     else (usable, text) = (false, "Kaldırmak için ilk yardım çantası lazım");
                     return true;
                 case InteractKind.Pump:
@@ -476,7 +656,7 @@ namespace Yol
                 case InteractKind.FuelCap:
                     float room = it.Car.Tank - it.Car.Fuel;
                     usable = can && can.Amount > 0 && room > .5f && it.Car.Velocity.magnitude < 1;
-                    text = usable ? "Benzin doldur" : room <= .5f ? "Depo dolu" : can && can.Amount <= 0 ? "Bidon boş" : can ? "Önce arabayı durdur" : hands ? "Ellerin dolu"
+                    text = usable ? "Benzin doldur" : room <= .5f ? "Depo dolu" : can && can.Amount <= 0 ? "Bidon boş" : can ? "Önce kamyonu durdur" : hands ? "Ellerin dolu"
                         : $"Depoda {it.Car.Fuel:0} litre var, doldurmak için bidon lazım";
                     if (usable) seconds = .5f + Inventory.PourTime * Mathf.Min(room, can.Amount) / can.Info.Full;
                     return true;
@@ -517,7 +697,7 @@ namespace Yol
                 bool jack = Inventory.Find(ItemKind.Jack), flat = damage.Flat(i);
                 if (!jack && !flat) return false;
                 usable = jack && !hands && car.Velocity.magnitude < .5f;
-                text = usable ? "Krikoyu kur" : !jack ? "Lastik patlak, kriko lazım" : hands ? "Ellerin dolu" : "Önce arabayı durdur";
+                text = usable ? "Krikoyu kur" : !jack ? "Lastik patlak, kriko lazım" : hands ? "Ellerin dolu" : "Önce kamyonu durdur";
                 seconds = usable ? 2.5f : 0;
                 return true;
             }
@@ -535,11 +715,32 @@ namespace Yol
             return true;
         }
 
+        /// Where goods land when they are loaded from the ground: straight ahead, at the edge.
+        Vector2 LoadWish(Car car) => new(car.transform.InverseTransformPoint(cam.transform.position + cam.transform.forward).x, CarCargo.Back);
+
+        /// Walked off the lowered tailgate: out into the road, with the speed of the truck.
+        public void StepOff(Vector3 push)
+        {
+            flying = Bed.Velocity + Bed.transform.rotation * push;
+            ExitRpc();
+        }
+
+        Vector3? flying;
+
         void Interact()
         {
             switch (Target.Kind)
             {
-                case InteractKind.Tailgate: ToggleTrunkRpc(Target.Car); break;
+                case InteractKind.Hatch: ToggleTrunkRpc(Target.Car); break;
+                case InteractKind.Gate: ToggleGateRpc(Target.Car); break;
+                case InteractKind.Bed when Bed: ExitRpc(); break;
+                case InteractKind.Bed when Inventory.Hands && Inventory.Hands.Info.Goods: Rider.PlaceRpc(Target.Car, LoadWish(Target.Car), 0); break;
+                case InteractKind.Bed: SitRpc(Target.Car, Car.BedPlace); break;
+                case InteractKind.Depot: DeliverRpc(Target.Index); break;
+                case InteractKind.Item when Bed && Target.Item.InBed:
+                    if (Target.Item.Bed.Fallen != 0) Rider.StandUpRpc(Target.Item);
+                    else Rider.StartGrip(Target.Item);
+                    break;
                 case InteractKind.Trunk when !Inventory.Held: ToggleTrunkRpc(Target.Car); break;
                 case InteractKind.Door: ToggleDoorRpc(Target.Car, Target.Index); break;
                 case InteractKind.Seat: SitRpc(Target.Car, Target.Index); break;
@@ -560,11 +761,13 @@ namespace Yol
             Car car = null;
             int index = seat.Value.Index;
             if (index >= 0 && !seat.Value.Car.TryGet(out car)) index = -1; // car not spawned here yet
-            if (car == Car && index == SeatIndex) return;
-            Car old = Car;
+            if (car == Ride && index == SeatIndex) return;
+            Car old = Ride;
             int oldIndex = SeatIndex;
-            Car = car;
+            Car = index == Car.BedPlace ? null : car;
+            Bed = index == Car.BedPlace ? car : null;
             SeatIndex = index;
+            arrived = true;
             if (car)
             {
                 blend = 0;
@@ -572,17 +775,35 @@ namespace Yol
                 blendRot = Quaternion.Inverse(car.transform.rotation) * transform.rotation;
                 cc.enabled = false;
                 if (!IsOwner) return;
-                yaw = Mathf.Clamp(Mathf.DeltaAngle(car.transform.eulerAngles.y, yaw), -125, 125);
+                yaw = Mathf.DeltaAngle(car.transform.eulerAngles.y, yaw);
+                if (Bed) Rider.Begin(Bed, transform.position);
+                else yaw = Mathf.Clamp(yaw, -MostTurn, MostTurn);
+                planar = Vector3.zero;
                 StartCameraBlend(car);
             }
             else
             {
                 blend = 1;
+                Rider.End();
                 if (!IsOwner || !old) return;
-                old.Drive(Vector2.zero, true);
                 yaw = old.transform.eulerAngles.y + yaw;
                 transform.rotation = Quaternion.Euler(0, yaw, 0);
-                Teleport(old.ExitPoint(oldIndex));
+                if (oldIndex == Car.BedPlace)
+                {
+                    if (flying is { } off)
+                    {
+                        Teleport(transform.position);
+                        (planar, fall) = (new Vector3(off.x, 0, off.z), 0);
+                        flying = null;
+                        return;
+                    }
+                    Teleport(old.ClimbDownPoint(Rider.Feet.x));
+                }
+                else
+                {
+                    old.Drive(Vector2.zero, true);
+                    Teleport(old.ExitPoint(oldIndex));
+                }
                 StartCameraBlend(old);
             }
         }
@@ -592,27 +813,35 @@ namespace Yol
             if (!IsSpawned) return;
             float dt = Time.deltaTime;
             SyncSeat();
-            if (Car)
+            Rider.Step(arrived, dt);
+            arrived = false;
+            if (Ride)
             {
                 // Everyone snaps the passenger to their own smoothed copy of the car, so nobody jitters in the seat.
                 blend = Mathf.Min(1, blend + dt / BlendTime);
                 float t = Mathf.SmoothStep(0, 1, blend);
-                Transform c = Car.transform;
-                Vector3 seatLocal = Car.SeatAnchors[SeatIndex].localPosition - Body.HipsBind;
-                Vector3 arc = Vector3.up * (Mathf.Sin(t * Mathf.PI) * .10f);
-                transform.SetPositionAndRotation(c.TransformPoint(Vector3.Lerp(blendPos, seatLocal, t) + arc), c.rotation * Quaternion.Slerp(blendRot, Quaternion.identity, t));
+                Transform c = Ride.transform;
+                Vector3 seatLocal = Bed ? Rider.Feet + Vector3.up * CarCargo.Floor : Car.SeatAnchors[SeatIndex].localPosition - Body.HipsBind;
+                Quaternion facing = Bed && !Down ? Quaternion.Euler(0, IsOwner ? yaw : look.Value.x, 0) : Bed ? lying : Quaternion.identity;
+                if (Bed) lying = facing;
+                Vector3 arc = Vector3.up * (Mathf.Sin(t * Mathf.PI) * (Bed ? .35f : .10f));
+                transform.SetPositionAndRotation(c.TransformPoint(Vector3.Lerp(blendPos, seatLocal, t) + arc), c.rotation * Quaternion.Slerp(blendRot, facing, t));
             }
             Vector3 v = dt > 0 ? (transform.position - lastPos) / dt : Vector3.zero;
             velocity = v.magnitude > 25 ? Vector3.zero : Vector3.Lerp(velocity, v, 1 - Mathf.Exp(-18 * dt));
             lastPos = transform.position;
             grounded = Physics.Raycast(transform.position + Vector3.up * .3f, Vector3.down, .62f, groundMask, QueryTriggerInteraction.Ignore) || IsOwner && cc.enabled && cc.isGrounded || Mathf.Abs(velocity.y) < .4f;
+            Vector3 stride = velocity;
+            if (Bed) (grounded, stride) = (Rider.OnFloor, Bed.transform.rotation * Rider.Speed);
 
             Vector2 view = IsOwner ? new Vector2(yaw, pitch) : look.Value;
             float relativeYaw = Car ? view.x : 0;
             Body.Down = Down;
             Body.Carrying = Inventory.Hands ? PlayerBody.Carry.Big : Inventory.Held ? PlayerBody.Carry.Small : PlayerBody.Carry.Nothing;
             if (Inventory.Hands) Body.CarryWidth = Inventory.Hands.Info.Grip;
-            Body.Pose(dt, velocity, grounded, Car, SeatIndex, blend, relativeYaw, view.y);
+            Body.Brace(Rider.Holding);
+            if (Inventory.Hands) Body.CarryDeep = Inventory.Hands.Info.Deep;
+            Body.Pose(dt, stride, grounded, Car, SeatIndex, blend, relativeYaw, view.y);
             if (IsOwner) MoveCamera(dt, relativeYaw);
         }
 
@@ -636,7 +865,8 @@ namespace Yol
                 r = Car.transform.rotation * Quaternion.Euler(pitch, relativeYaw, 0);
                 seatedEye = Car.transform.InverseTransformPoint(p);
             }
-            Feel.Apply(Car, dt, ref p, ref r);
+            if (Bed) r = Bed.transform.rotation * Quaternion.Euler(pitch, yaw, 0);
+            Feel.Apply(Ride, dt, ref p, ref r);
             if (plainView == 0) plainView = cam.fieldOfView;
             cam.fieldOfView = plainView + Feel.Fov(Car, dt);
             if (camBlend < 1)
@@ -659,7 +889,7 @@ namespace Yol
         public void LookAt(Vector3 point)
         {
             Vector3 d = point - cam.transform.position;
-            if (Car) d = Quaternion.Inverse(Car.transform.rotation) * d;
+            if (Ride) d = Quaternion.Inverse(Ride.transform.rotation) * d;
             Vector3 e = Quaternion.LookRotation(d).eulerAngles;
             yaw = Car ? Mathf.DeltaAngle(0, e.y) : e.y;
             pitch = Mathf.DeltaAngle(0, e.x);

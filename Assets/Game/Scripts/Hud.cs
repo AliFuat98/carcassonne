@@ -33,7 +33,8 @@ namespace Yol
         class SlotView { public VisualElement Box, Icon; public Label Key, Amount; }
         readonly SlotView[] slots = new SlotView[Inventory.MaxSlots + 1]; // the last one shows both hands
         VisualElement progress, progressFill, food, water, bladder, fuel, down;
-        Label held, downText, toast, carState;
+        Label held, downText, toast, carState, money;
+        VisualElement balance, ball, driveOnly;
         Vignette vignette;
         static string note;
         static float noteUntil;
@@ -58,6 +59,7 @@ namespace Yol
             progress = root.Q("progress"); progressFill = root.Q("progressFill"); held = root.Q<Label>("held"); toast = root.Q<Label>("toast");
             food = root.Q("food"); water = root.Q("water"); bladder = root.Q("bladder"); fuel = root.Q("fuel");
             carState = root.Q<Label>("carState");
+            money = root.Q<Label>("money"); balance = root.Q("balance"); ball = root.Q("ball"); driveOnly = root.Q("driveOnly");
             down = root.Q("down"); downText = root.Q<Label>("downText");
             if (Post) Post.profile.TryGet(out vignette); // a copy, so the asset stays untouched
             for (int i = 0; i < slots.Length; i++) slots[i] = MakeSlot(root.Q("slots"), i);
@@ -115,7 +117,7 @@ namespace Yol
                 Show(v.Box, hands ? it : i < count);
                 v.Box.EnableInClassList("slot--on", hands || i == bag.Selected && !bag.Hands);
                 v.Icon.style.backgroundImage = it ? new StyleBackground(Icons[(int)it.Kind]) : new StyleBackground(StyleKeyword.None);
-                v.Amount.text = !it || it.Info.Full == 1 ? "" : $"{it.Amount:0}{it.Info.Unit}";
+                v.Amount.text = !it ? "" : it.Info.Goods ? $"%{it.Amount * 100:0}" : it.Info.Full == 1 ? "" : $"{it.Amount:0}{it.Info.Unit}";
             }
             Show(held, now);
             if (!now) return;
@@ -128,6 +130,8 @@ namespace Yol
         {
             string text = p.Prompt, button = GameInput.Name("E", "X");
             bool usable = p.PromptUsable;
+            if (p.LiftText != null) text += $"   {GameInput.Name("Sol tık", "B")} {p.LiftText}";
+            if (p.StrapText != null) text += $"   {GameInput.Name("F", "Y")} {p.StrapText}";
             if (text == null && p.SeatIndex == 0 && !p.Down && p.Car.Motor == EngineState.Off)
                 (text, usable, button) = p.Car.Fuel > 0 ? ("Motoru çalıştır", true, GameInput.Name("F", "Y")) : ("Benzin yok", false, null);
             Show(prompt, text != null);
@@ -150,6 +154,9 @@ namespace Yol
         {
             bool pad = GameInput.UsingPad;
             string N(string name) => GameInput.Name(null, name);
+            if (p.Bed)
+                return p.Rider.Holding ? pad ? $"{N("X")} basılı tut   Sağ çubukla yükü geri it" : "E basılı tut   Fareyle yükü geri it"
+                    : pad ? $"{N("X")} basılı: yükü tut   {N("B")} kaldır   {N("Y")} kayış" : $"E basılı: yükü tut   Sol tık kaldır   F kayış ({p.Bed.Cargo.FreeStraps} boşta)";
             if (!p.Car)
                 return pad ? $"Sol çubuk yürü   Çubuğa bas koş   {N("LB")} {N("RB")} eşya seç" + (p.Inventory.Bag ? "   Sol ok çantayı bırak" : "")
                     : p.Inventory.Bag ? "WASD yürü   Shift koş   1-6 eşya seç   B çantayı bırak   Esc menü" : "WASD yürü   Shift koş   1-2 eşya seç   Esc menü";
@@ -254,17 +261,21 @@ namespace Yol
             ShowNeeds(p.Needs);
             Show(toast, note != null && Time.unscaledTime < noteUntil);
             toast.text = note;
-            Show(speedBox, p.Car);
+            money.text = $"Kasa: {Trade.Instance.Money} lira";
+            ShowBalance(p);
+            Show(speedBox, p.Ride);
+            Show(driveOnly, p.Car);
             if (p.Car)
             {
                 speed.text = Mathf.RoundToInt(Mathf.Abs(p.Car.ForwardSpeed) * 3.6f).ToString();
                 float full = p.Car.Fuel / p.Car.Tank * 100;
                 Bar(fuel, full, full < 15 && Mathf.Repeat(Time.unscaledTime, .8f) < .4f);
-                if (p.Car.Fuel <= 0 && noFuel != p.Car) Notify("Benzin bitti. Bagajdaki bidonu kullan ya da benzinlikten doldur.");
+                if (p.Car.Fuel <= 0 && noFuel != p.Car) Notify("Benzin bitti. Dolaptaki bidonu kullan ya da benzinlikten doldur.");
                 noFuel = p.Car.Fuel <= 0 ? p.Car : null;
             }
-            string trouble = p.Car ? Trouble(p.Car) : null;
+            string trouble = p.Ride ? Trouble(p.Ride) : null;
             Show(carState, trouble != null);
+            Show(speedBox, p.Car || trouble != null);
             carState.text = trouble;
             hints.text = Hints(p);
         }
@@ -274,8 +285,8 @@ namespace Yol
         {
             var d = car.Damage;
             var lines = new List<string>();
-            if (car.JackedWheel >= 0) lines.Add("Araba krikoda");
-            for (int i = 0; i < Car.Seats; i++)
+            if (car.JackedWheel >= 0) lines.Add("Kamyon krikoda");
+            for (int i = 0; i < Car.WheelCount; i++)
                 if (!d.Mounted(i)) lines.Add($"{CarDamage.WheelNames[i]} teker sökülü");
                 else if (d.Flat(i)) lines.Add($"{CarDamage.WheelNames[i]} lastik patlak");
                 else if (d.Tyre(i) < .35f) lines.Add($"{CarDamage.WheelNames[i]} lastik yıpranmış");
@@ -283,7 +294,25 @@ namespace Yol
             if (Mathf.Abs(d.Pull) > .15f) lines.Add(d.Pull > 0 ? "Direksiyon sağa çekiyor" : "Direksiyon sola çekiyor");
             if (car.Fuel > 0 && car.Fuel < car.LastLitres) lines.Add("Benzin bitmek üzere");
             if (car.Load.Extra >= HeavyLoad) lines.Add($"Yük +{car.Load.Extra:0} kg");
+            int goods = car.Cargo.Count;
+            if (goods > 0) lines.Add($"Kasada {goods} mal, en kötüsü %{car.Cargo.Worst * 100:0}");
             return lines.Count > 0 ? string.Join("\n", lines) : null;
+        }
+
+        /// While holding goods: the ball is how far they have got away. Keep it in the middle.
+        void ShowBalance(Player p)
+        {
+            var it = p.Rider.Holding;
+            Show(balance, it);
+            if (!it) return;
+            // Turned to the view: up is away from the player.
+            float yaw = p.ViewYaw;
+            Vector3 lean = Quaternion.Euler(0, -yaw, 0) * new Vector3(p.Rider.Lean.x, 0, p.Rider.Lean.y);
+            const float room = 62;
+            ball.style.translate = new Translate(lean.x * room, -lean.z * room);
+            float far = p.Rider.Lean.magnitude;
+            ball.EnableInClassList("balance__ball--far", far > .65f);
+            balance.EnableInClassList("balance--far", far > .65f);
         }
 
         void ListRooms()
@@ -297,7 +326,7 @@ namespace Yol
         {
             bool full = Player.All.Count >= GameSession.MaxPlayers;
             var online = full ? new List<SteamRoom.Friend>() : SteamRoom.Friends();
-            lan.text = full ? "Araba dolu." : online.Count > 0 ? "Arkadaşlarını çağır. Davet ettiğin kişinin oyunu açık olmalı." : "Çevrimiçi Steam arkadaşın yok.";
+            lan.text = full ? "Kamyon dolu." : online.Count > 0 ? "Arkadaşlarını çağır. Davet ettiğin kişinin oyunu açık olmalı." : "Çevrimiçi Steam arkadaşın yok.";
             Fill(friends, online.Select(f => (f.Id, f.Name, f.Playing ? "Oyunu açık" : "Çevrimiçi", called.Contains(f.Id) ? "Çağrıldı" : "Davet et", !called.Contains(f.Id), (Action)(() =>
             {
                 if (SteamRoom.Invite(f.Id)) called.Add(f.Id);

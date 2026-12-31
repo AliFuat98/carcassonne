@@ -9,45 +9,13 @@ reset()
 WALL, TRIM, METAL, FLOOR = "cream", "wine", "stone", "taupe:1"
 style(-.4, 4.4, 1.1, cream="plaster", rust="paint", wine="paint", stone="metal", taupe="concrete", ochre="wood", umber="wood", teal="paint",
       sand="concrete", sage="ceramic", olive="paint", gold="metal", ink="rubber", plum="rubber", moss="flat")
-FONT = bpy.data.fonts.load(os.path.join(ROOT, "Assets", "Game", "UI", "LilitaOne-Regular.ttf"))
 solid, detail = [], []
 add = solid.append
 trim = detail.append
 
 
 def text(s, at, size, key, back=False):
-    """Raised lettering that faces the road, or away from it."""
-    ob = letters(s.replace("İ", "I"), size)
-    if "İ" in s:  # the font has no dotted capital, so the dot is added by hand
-        left = min(v.co.x for v in ob.data.vertices)
-        end = lambda t: extent(letters(t, size))
-        i = s.index("İ")
-        x = left + end(s[:i].replace("İ", "I") + "I") - extent(letters("I", size)) / 2
-        top = max(v.co.y for v in ob.data.vertices)
-        ob = join("text", [ob, cyl("dot", (x, top + size * .11, 0), size * .078, .024, key, seg=16)])
-    paint(ob, key)
-    place(ob, at, (90, 0, 180 if back else 0))
-    trim(ob)
-
-
-def extent(ob):
-    xs = [v.co.x for v in ob.data.vertices]
-    bpy.data.objects.remove(ob)
-    return max(xs) - min(xs)
-
-
-def letters(s, size):
-    c = bpy.data.curves.new("text", "FONT")
-    c.body, c.font, c.size, c.extrude, c.resolution_u = s, FONT, size, .012, 3
-    c.align_x, c.align_y = "CENTER", "CENTER"
-    o = bpy.data.objects.new("text", c)
-    bpy.context.scene.collection.objects.link(o)
-    bpy.context.view_layer.update()
-    me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get()))
-    bpy.data.objects.remove(o)
-    ob = bpy.data.objects.new("text", me)
-    bpy.context.scene.collection.objects.link(ob)
-    return ob
+    trim(sign_text(s, at, size, key, back))
 
 
 # --- forecourt -----------------------------------------------------------------------------
@@ -182,6 +150,27 @@ for s in (-1, 1):
 add(cyl("bin", (6.0, 3.55, .42), .27, .74, "olive", seg=22, bev=.02))
 trim(cyl("binr", (6.0, 3.55, .74), .278, .05, "olive:-1", seg=22))
 
+# depot: a small open shed where fridges wait and goods are handed in
+DX, DY = 7.75, -.2
+for x in (-1.45, 1.45):
+    for y in (-1.75, 1.75):
+        add(box("dpost", (DX + x, DY + y, 1.35), (.14, .14, 2.7), "umber", .015, 1))
+add(prism("droof", [(DY - 2.25, 2.62), (DY + 2.25, 2.92), (DY + 2.25, 3.02), (DY - 2.25, 2.72)], DX - 1.85, DX + 1.85, "teal"))
+trim(prism("droofe", [(DY - 2.28, 2.60), (DY - 2.22, 2.60), (DY - 2.22, 2.74), (DY - 2.28, 2.74)], DX - 1.88, DX + 1.88, "gold"))
+for k in range(4):
+    add(box("dback", (DX + 1.45, DY, .42 + k * .46), (.05, 3.5, .42), "ochre" if k % 2 else "ochre:1", .012, 1))
+add(box("dpallet", (DX + .45, DY + .25, .10), (1.75, 2.9, .10), "ochre", .012, 1))
+add(box("dboard", (DX, DY - 2.02, 3.02), (2.5, .10, .52), "wine", .03, 2))
+text("DEPO", (DX, DY - 2.075, 3.02), .40, "cream:3")
+text("DEPO", (DX, DY - 1.965, 3.02), .40, "cream:3", True)
+add(box("dtable", (DX - 1.0, DY - 1.25, .82), (.75, .95, .06), "ochre:1", .012, 1))
+for x in (-.3, .3):
+    for y in (-.4, .4):
+        add(box("dleg", (DX - 1.0 + x, DY - 1.25 + y, .42), (.07, .07, .74), "umber"))
+trim(box("dbook", (DX - 1.05, DY - 1.35, .865), (.24, .32, .03), "teal", .006, 1))
+trim(box("dbox", (DX - .82, DY - 1.0, .92), (.26, .18, .14), "gold", .012, 2))
+empty("Depot_1", (DX - 1.0, DY - 1.25, 1.0))
+
 # road sign
 SX, SY = -8.2, -6.3
 for x in (-.55, .55):
@@ -208,9 +197,11 @@ goods("Sandwich", (-1.85, SH - .06, B2), (-1.45, SH - .06, B2), (-1.05, SH - .06
 goods("FirstAid", (-.75, SH - .04, B3), (.95, 6.75, 1.115))
 goods("Bag", (-4.2, 5.45, .495), (-4.2, 6.35, .495))
 goods("Jerrycan", (0, CY, .195))
-goods("Wheel", (1.15, 3.74, .06), (2.05, 3.74, .06))
+goods("Wheel", (1.10, 3.72, .06), (2.12, 3.72, .06))
 goods("Jack", (-3.05, SH - .06, B2))
 goods("Tools", (-2.62, SH - .06, B2))
+for i in range(4):
+    empty(f"Goods_Fridge_{i}", (DX + .02 + (i // 2) * .80, DY - .50 + (i % 2) * 1.0, .15))
 empty("Rest", (-3.2, 2.3, .06))
 
 a = finish(join("Station", solid), 34)
@@ -220,4 +211,4 @@ export(os.path.join(ART, "Models", "Station.fbx"))
 p = arg("--preview")
 if p:
     render_preview(p, [((-13, -17, 5.5), (0, 2, 1.6), 30), ((12, -10, 3.2), (0, 3, 1.4), 30), ((-3.2, 4.6, 1.75), (-1.5, 8.6, 1.0), 17),
-                       ((3.75, 4.5, 1.7), (3.9, 8.6, .7), 18), ((-6, 2.8, 1.8), (-7.2, 7, .9), 30)], (1100, 650))
+                       ((3.75, 4.5, 1.7), (3.9, 8.6, .7), 18), ((-6, 2.8, 1.8), (-7.2, 7, .9), 30), ((2.6, -6, 2.2), (7.6, 0, 1.2), 30)], (1100, 650))

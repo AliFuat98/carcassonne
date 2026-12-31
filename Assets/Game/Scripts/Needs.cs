@@ -62,7 +62,7 @@ namespace Yol
                 if (now >= wakeAt.Value) ServerDie();
                 return;
             }
-            float effort = !player.Car && player.Speed > 3.5f ? 1.8f : 1, t = Time.deltaTime / 60 * 100;
+            float effort = !player.Ride && player.Speed > 3.5f ? 1.8f : 1, t = Time.deltaTime / 60 * 100;
             exact -= new Vector3(t / FoodMinutes * effort, t / WaterMinutes * effort, -t / BladderMinutes);
             ServerChanged(.25f);
         }

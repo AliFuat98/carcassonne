@@ -16,13 +16,13 @@ namespace Yol
 
         [Header("Knocks on a wheel")]
         [Tooltip("Force on the tyre, N: from here it wears, and from here it is as bad as it gets")]
-        public Vector2 Knock = new(18000, 45000);
+        public Vector2 Knock = new(38000, 95000);
         public float KnockLoss = .2f;
 
         [Header("How it drives")]
         [Tooltip("Power left with a wrecked engine")]
-        public float WeakestEngine = .42f;
-        public float FlatGrip = .55f, FlatDrag = 420;
+        public float WeakestEngine = .56f;
+        public float FlatGrip = .55f, FlatDrag = 1150;
         [Tooltip("Degrees the car steers by itself at worst")]
         public float PullDegrees = 3;
 
@@ -46,8 +46,8 @@ namespace Yol
 
         Car car;
         CarEffects effects;
-        readonly float[] nextKnock = new float[Car.Seats];
-        readonly float[] flapped = new float[Car.Seats];
+        readonly float[] nextKnock = new float[Car.WheelCount];
+        readonly float[] flapped = new float[Car.WheelCount];
         float smokeDue;
         Mesh[] smooth, bent;
         Matrix4x4[] toCar;
@@ -97,7 +97,7 @@ namespace Yol
         {
             float bad = Mathf.InverseLerp(Hit.x, Hit.y, lost);
             if (bad <= 0) return;
-            if (at.z > 1.1f)
+            if (at.z > 1.8f)
             {
                 float before = engine.Value;
                 engine.Value = Mathf.Max(0, before - bad * EngineLoss);
@@ -106,12 +106,12 @@ namespace Yol
                 pull.Value = Mathf.Clamp(pull.Value + side * bad * PullGain, -1, 1);
                 dents.Value = new Vector2(Mathf.Min(1, dents.Value.x + bad * .7f), dents.Value.y);
             }
-            else if (at.z < -1.1f) dents.Value = new Vector2(dents.Value.x, Mathf.Min(1, dents.Value.y + bad * .7f));
-            for (int i = 0; i < Car.Seats; i++)
+            else if (at.z < -2.6f) dents.Value = new Vector2(dents.Value.x, Mathf.Min(1, dents.Value.y + bad * .7f));
+            for (int i = 0; i < Car.WheelCount; i++)
             {
                 Vector3 d = car.WheelRest(i) - at;
                 d.y = 0;
-                if (d.magnitude < .95f && bad > .25f) ServerWear(i, bad * TyreLoss * (1 - d.magnitude * .5f));
+                if (d.magnitude < 1.25f && bad > .25f) ServerWear(i, bad * TyreLoss * (1 - d.magnitude * .5f));
             }
         }
 
@@ -127,7 +127,7 @@ namespace Yol
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
         void KnockRpc(int i, float loss)
         {
-            if (i >= 0 && i < Car.Seats) ServerWear(i, Mathf.Clamp(loss, 0, KnockLoss));
+            if (i >= 0 && i < Car.WheelCount) ServerWear(i, Mathf.Clamp(loss, 0, KnockLoss));
         }
 
         /// Returns how good the tyre still was.
@@ -167,7 +167,7 @@ namespace Yol
         void FixedUpdate()
         {
             if (!IsSpawned || !IsOwner || car.JackedWheel >= 0) return;
-            for (int i = 0; i < Car.Seats; i++)
+            for (int i = 0; i < Car.WheelCount; i++)
             {
                 if (!car.Wheels[i].GetGroundHit(out var hit)) continue;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -190,23 +190,23 @@ namespace Yol
             effects.Hits.PlayOneShot(BurstClip, BurstVolume);
             effects.Puffs(transform.TransformPoint(car.WheelRest(i)), 9);
             var me = Player.Local;
-            if (!me || me.Car != car) return;
+            if (!me || me.Ride != car) return;
             me.Feel.Hit(.3f);
-            Hud.Notify($"{WheelNames[i]} lastik patladı! Durun, bagajdaki krikoyla yedeği takın.");
+            Hud.Notify($"{WheelNames[i]} lastik patladı! Durun, dolaptaki krikoyla yedeği takın.");
         }
 
         [Rpc(SendTo.Everyone)]
         void TellRpc(string text)
         {
-            if (Player.Local && Player.Local.Car == car) Hud.Notify(text);
+            if (Player.Local && Player.Local.Ride == car) Hud.Notify(text);
         }
 
         void Update()
         {
             if (!IsSpawned) return;
             // A flat tyre slaps the ground once a turn.
-            float turn = Mathf.Abs(car.ForwardSpeed) * Time.deltaTime / 1.8f;
-            for (int i = 0; i < Car.Seats; i++)
+            float turn = Mathf.Abs(car.ForwardSpeed) * Time.deltaTime / 2.4f;
+            for (int i = 0; i < Car.WheelCount; i++)
             {
                 if (!Flat(i) || !car.Touches(i, out _)) continue;
                 flapped[i] += turn;
@@ -223,7 +223,7 @@ namespace Yol
                 c.a = Mathf.Lerp(.5f, .9f, sick);
                 Smoke.Emit(new ParticleSystem.EmitParams
                 {
-                    position = transform.TransformPoint(new Vector3(Random.Range(-.5f, .5f), .98f, Random.Range(1.5f, 2.05f))),
+                    position = transform.TransformPoint(new Vector3(Random.Range(-.4f, .4f), 1.6f, Random.Range(2.0f, 3.0f))),
                     velocity = car.Velocity * .25f + Vector3.up * Random.Range(.8f, 1.5f) + Random.insideUnitSphere * .25f,
                     startSize = Random.Range(.7f, 1.4f),
                     startLifetime = Random.Range(1, 2.2f),
@@ -262,10 +262,10 @@ namespace Yol
         static Vector3 Dent(Vector3 p, Vector2 amount)
         {
             float end = Mathf.Sign(p.z), much = p.z > 0 ? amount.x : amount.y;
-            float k = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(p.z > 0 ? 1.3f : 1.75f, 2.15f, Mathf.Abs(p.z))) * much;
+            float k = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(p.z > 0 ? 2.3f : 3.0f, 3.5f, Mathf.Abs(p.z))) * much;
             if (k <= 0) return p;
             float lump = Mathf.PerlinNoise(p.x * 1.6f + 5.3f, p.y * 2.1f + 1.7f);
-            float top = Mathf.InverseLerp(.7f, 1, p.y); // the bonnet folds up a little in the middle
+            float top = Mathf.InverseLerp(1.1f, 1.55f, p.y); // the bonnet folds up a little in the middle
             float y = (Mathf.PerlinNoise(p.x * 2.3f + 9.1f, 4.2f) - .6f) * .30f + top * .10f * Mathf.Cos(Mathf.Clamp(p.x * 1.9f, -1.5f, 1.5f));
             return p + new Vector3(-p.x * .07f * k, y * k, -end * k * (.03f + .40f * lump));
         }

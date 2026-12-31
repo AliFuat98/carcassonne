@@ -1,14 +1,9 @@
 fileFormatVersion: 2
-guid: b4981cee6f9ed6e46936645c104d4fb0
+guid: af637cb0d7929a04db3f33c518e50d7c
 ModelImporter:
   serializedVersion: 24200
   internalIDToNameTable: []
   externalObjects:
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: Accent
-    second: {fileID: 2100000, guid: dc75ab7e9bc84b943a4516ba58499c6c, type: 2}
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
@@ -22,11 +17,6 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: Glow
-    second: {fileID: 2100000, guid: a850b5c3cd0a39e448259853c3ae511b, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
       name: Ground
     second: {fileID: 2100000, guid: 651adf0e81c23944b97d2047c17db269, type: 2}
   - first:
@@ -34,11 +24,6 @@ ModelImporter:
       assembly: UnityEngine.CoreModule
       name: Palette
     second: {fileID: 2100000, guid: 8047671ff2cba0644aba51ae64784765, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: Tail
-    second: {fileID: 2100000, guid: 419696cb4416afa4f8300f0a81b0f879, type: 2}
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule

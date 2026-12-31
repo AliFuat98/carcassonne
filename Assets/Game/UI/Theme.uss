@@ -107,7 +107,15 @@
 .toast { position: absolute; left: 50%; top: 96px; translate: -50% 0; font-size: 21px; margin: 0; padding: 10px 20px; background-color: var(--panel); border-radius: 10px; }
 
 .hints { position: absolute; left: 40px; bottom: 38px; font-size: 17px; padding: 9px 16px; margin: 0; background-color: var(--panel-soft); border-radius: 10px; white-space: pre; }
+.money { position: absolute; right: 40px; top: 78px; font-size: 22px; padding: 8px 16px; margin: 0; color: var(--sand); background-color: var(--panel-soft); border-radius: 10px; }
 .count { position: absolute; right: 40px; top: 32px; font-size: 17px; padding: 8px 16px; margin: 0; background-color: var(--panel-soft); border-radius: 10px; }
+
+/* holding goods: keep the ball in the middle */
+.balance { position: absolute; left: 50%; top: 50%; width: 170px; height: 170px; margin-left: -85px; margin-top: -85px; border-radius: 85px; border-width: 5px; border-color: rgba(226, 220, 199, 0.7); background-color: rgba(47, 38, 43, 0.28); align-items: center; justify-content: center; }
+.balance--far { border-color: var(--rust); background-color: rgba(174, 93, 64, 0.3); }
+.balance__middle { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin-left: -28px; margin-top: -28px; border-radius: 28px; border-width: 3px; border-color: rgba(226, 220, 199, 0.45); }
+.balance__ball { width: 34px; height: 34px; border-radius: 17px; background-color: var(--sand); border-width: 3px; border-color: var(--ink-dark); }
+.balance__ball--far { background-color: var(--rust-light); }
 
 /* pause */
 .pause { align-items: center; justify-content: center; background-color: rgba(47, 38, 43, 0.55); }

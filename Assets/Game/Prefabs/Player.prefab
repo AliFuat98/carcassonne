@@ -86,6 +86,7 @@ GameObject:
   - component: {fileID: 7436211784402511526}
   - component: {fileID: 1353493637640342282}
   - component: {fileID: 2784044577490612851}
+  - component: {fileID: 5541725733243737832}
   - component: {fileID: 5005602101870654499}
   m_Layer: 6
   m_Name: Player
@@ -270,6 +271,26 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Yol.Inventory
   ShowTopMostFoldoutHeaderGroup: 1
+--- !u!114 &5541725733243737832
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4939550905192319423}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 31d1408d19eb2fd478061f82232d8ab5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Yol.BedRider
+  ShowTopMostFoldoutHeaderGroup: 1
+  WalkSpeed: 2.3
+  Stumble: 0.2
+  Steady: 2
+  Slip: 1.5
+  Push: 0.035
+  MostPush: 4.5
+  Regrab: 0.7
 --- !u!114 &5005602101870654499
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5261,6 +5282,7 @@ MonoBehaviour:
   BellyMost: 0.035
   Carrying: 0
   CarryWidth: 0.2
+  CarryDeep: 0
   Down: 0
 --- !u!137 &1721282547506112846 stripped
 SkinnedMeshRenderer:

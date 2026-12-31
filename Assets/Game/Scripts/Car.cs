@@ -3,15 +3,17 @@ using UnityEngine;
 
 namespace Yol
 {
-    /// Shared car state. The server decides doors and who owns the car; whoever sits in the
+    /// The truck. The server decides doors and who owns the car; whoever sits in the
     /// driver's seat owns the NetworkObject and simulates the physics locally, so steering has no lag.
     [DefaultExecutionOrder(50)]
     [RequireComponent(typeof(CarSync))]
     public class Car : NetworkBehaviour
     {
-        public const int Seats = 4;
+        public const int Seats = 2, WheelCount = 4;
+        /// Place index of everyone standing on the bed.
+        public const int BedPlace = Seats;
 
-        [Header("Parts (index 0 driver, 1 front right, 2 rear left, 3 rear right)")]
+        [Header("Parts (seats: 0 driver, 1 passenger; wheels: front left, front right, rear left, rear right)")]
         public Transform[] Doors;
         public Transform[] SeatAnchors;
         public Transform[] HandlesOutside;
@@ -20,32 +22,34 @@ namespace Yol
         public WheelCollider[] Wheels;
         public Collider[] BodyColliders;
         public Transform SteeringWheel, Needle, PedalGas, PedalBrake;
-        public Transform FuelCap, Tailgate, TailgateHandle;
+        public Transform FuelCap;
+        /// The lid of the tool locker under the bed, and the board at the back of the bed.
+        public Transform Hatch, HatchHandle, Gate, GateHandle;
         /// The ignition key, turning about its own x axis.
         public Transform Key;
         /// Brake drums, seen while a wheel is off.
         public GameObject[] Hubs;
-        /// Places in the luggage space, see TrunkSlot.
+        /// Places for spare wheels and in the tool locker, see TrunkSlot.
         public Transform[] TrunkSlots;
         public Vector3 SteeringAxis = Vector3.back;
 
         [Header("Feel")]
         public Engine Engine = new();
-        public float BrakeTorque = 1000;
+        public float BrakeTorque = 2050;
         [Tooltip("Full pedal travels per second")]
-        public float GasRate = 2.2f, BrakeRate = 3.5f;
-        public float SteerAngleSlow = 34, SteerAngleFast = 8;
-        public float AntiRoll = 9000;
-        public float DoorAngle = 62, TailgateAngle = 100;
+        public float GasRate = 1.8f, BrakeRate = 2.6f;
+        public float SteerAngleSlow = 40, SteerAngleFast = 7;
+        public float AntiRoll = 24000;
+        public float DoorAngle = 62, HatchAngle = -92, GateAngle = 172;
         [Tooltip("How far the jack lifts its corner")]
         public float JackLift = .13f;
 
         [Header("Grip (x packed dirt, y grass)")]
-        public Vector2 GripFront = new(1.20f, .80f);
-        public Vector2 GripRear = new(1.27f, .84f);
-        public Vector2 GripForward = new(1.35f, .85f);
+        public Vector2 GripFront = new(1.00f, .70f);
+        public Vector2 GripRear = new(1.08f, .75f);
+        public Vector2 GripForward = new(1.25f, .80f);
         [Tooltip("Rolling resistance per wheel, Nm")]
-        public Vector2 Rolling = new(14, 120);
+        public Vector2 Rolling = new(40, 330);
         [Tooltip("How much sideways grip full power takes from the rear wheels")]
         public float PowerSlide = .55f;
 
@@ -53,7 +57,7 @@ namespace Yol
         [Tooltip("Share of the slide angle the front wheels follow by themselves")]
         public float CounterSteer = .5f;
         [Tooltip("Nm per rad/s against a growing slide")]
-        public float SpinDamping = 5000;
+        public float SpinDamping = 26000;
         [Tooltip("m/s where the help starts to fade and where it is weakest")]
         public Vector2 HelpFades = new(18, 27);
 
@@ -61,14 +65,14 @@ namespace Yol
         [Tooltip("Seconds on the starter with a healthy and with a wrecked engine")]
         public Vector2 CrankSeconds = new(.9f, 2.6f);
         [Tooltip("How hard the engine rocks the car while it starts, coughs and stops, Nm")]
-        public float Shudder = 4200;
+        public float Shudder = 9000;
         [Tooltip("Speed lost in a crash, m/s, that kills the engine")]
         public float StallsAt = 8;
 
         [Header("Fuel (litres)")]
-        public float Tank = 40;
-        public float StartFuel = 22;
-        public float LitresPerKm = 9, LitresPerMinuteOfGas = .6f, LitresPerMinuteIdle = .1f;
+        public float Tank = 60;
+        public float StartFuel = 35;
+        public float LitresPerKm = 11, LitresPerMinuteOfGas = .6f, LitresPerMinuteIdle = .1f;
         [Tooltip("The engine coughs from here on down")]
         public float LastLitres = 1.5f;
 
@@ -85,17 +89,17 @@ namespace Yol
         float cranked, shudder, keyPose;
         bool gasHeld = true, missed;
         Quaternion keyRest;
-        const int TailgateBit = 1 << Seats;
-        const float WheelRadius = .34f, FlatRadius = .27f, Hang = .035f; // a lifted wheel hangs this much lower
-        readonly float[] spin = new float[Seats];
-        readonly bool[] onGround = new bool[Seats];
-        readonly Vector3[] contact = new Vector3[Seats];
+        const int HatchBit = 1 << Seats, GateBit = 2 << Seats;
+        const float WheelRadius = .44f, FlatRadius = .35f, Hang = .05f; // a lifted wheel hangs this much lower
+        readonly float[] spin = new float[WheelCount];
+        readonly bool[] onGround = new bool[WheelCount];
+        readonly Vector3[] contact = new Vector3[WheelCount];
         float[] doorPose = new float[Seats];
-        float tailgatePose;
-        Quaternion tailgateRest;
+        float hatchPose, gatePose;
+        Quaternion hatchRest, gateRest;
         int jacked = -1, jackedFrame = -1;
-        Quaternion[] doorRest = new Quaternion[Seats], wheelRest = new Quaternion[Seats];
-        Vector3[] wheelRestPos = new Vector3[Seats];
+        Quaternion[] doorRest = new Quaternion[Seats], wheelRest = new Quaternion[WheelCount];
+        Vector3[] wheelRestPos = new Vector3[WheelCount];
         Quaternion steeringRest, needleRest;
         CarSync sync;
         static int groundMask;
@@ -103,6 +107,8 @@ namespace Yol
         public CarDamage Damage { get; private set; }
         public CarLoad Load { get; private set; }
         public CarEffects Effects { get; private set; }
+        public CarCargo Cargo { get; private set; }
+        public Trade Trade { get; private set; }
         /// Everything on this car the crosshair can hit.
         public Interactable[] Spots { get; private set; }
 
@@ -132,7 +138,7 @@ namespace Yol
         public float RearSpeed => Simulating ? ownRearSpeed : sync.RearSpeed;
         /// Sideways speed of the rear axle.
         public float RearSlide => Vector3.Dot(Velocity, transform.right) + Vector3.Dot(Spin, transform.up) * wheelRestPos[2].z;
-        Vector3 Spin => body.isKinematic ? sync.Spin : body.angularVelocity;
+        public Vector3 Spin => body.isKinematic ? sync.Spin : body.angularVelocity;
         public float SteeringWheelAngle { get; private set; }
 
         float Throttle { get; set; }
@@ -146,7 +152,8 @@ namespace Yol
         }
 
         public bool IsDoorOpen(int i) => (doorBits.Value & (1 << i)) != 0;
-        public bool TrunkOpen => (doorBits.Value & TailgateBit) != 0;
+        public bool TrunkOpen => (doorBits.Value & HatchBit) != 0;
+        public bool GateOpen => (doorBits.Value & GateBit) != 0;
 
         /// The jack under this car, if any. Its Index is the wheel it lifts.
         public Item Jack
@@ -172,12 +179,12 @@ namespace Yol
 
         /// Where a wheel sits on a level parked car, in the car's space.
         public Vector3 WheelRest(int i) => wheelRestPos[i];
-        /// On the sill beside a wheel, where the jack goes.
-        public Vector3 JackPoint(int wheel) => transform.TransformPoint(new Vector3(Mathf.Sign(wheelRestPos[wheel].x) * .70f, .385f, wheelRestPos[wheel].z + (wheel < 2 ? -.56f : .56f)));
+        /// Under the axle beside a wheel, where the jack goes.
+        public Vector3 JackPoint(int wheel) => transform.TransformPoint(new Vector3(Mathf.Sign(wheelRestPos[wheel].x) * .62f, .47f, wheelRestPos[wheel].z + (wheel < 2 ? -.62f : .62f)));
         /// Same for a body panel, doors shut.
-        public Vector3 PanelRest(Transform panel) => panel.IsChildOf(Tailgate) ? Tailgate.localPosition : Vector3.zero;
+        public Vector3 PanelRest(Transform panel) => panel == Gate ? Gate.localPosition : Vector3.zero;
 
-        // --- luggage space: 0-1 wheels lying on each other, 2-3 jerrycans, the rest for small things ---
+        // --- luggage: 0-1 spare wheels behind the cab, 2-3 jerrycans in the locker, the rest there for small things ---
 
         public static bool Fits(ItemKind kind, int slot) => kind switch
         {
@@ -195,7 +202,9 @@ namespace Yol
             return -1;
         }
 
-        public Transform TrunkSlot(int i) => TrunkSlots[i == 1 && !Item.At(ItemWhere.OnCar, NetworkObjectId, 0) ? 0 : i];
+        public Transform TrunkSlot(int i) => TrunkSlots[i];
+        /// Things in the locker are out of reach while it is shut; the spare wheels never are.
+        public bool InReach(int slot) => slot < 2 || TrunkOpen;
 
         public Player Occupant(int seat)
         {
@@ -212,20 +221,23 @@ namespace Yol
             Damage = GetComponent<CarDamage>();
             Effects = GetComponent<CarEffects>();
             Load = GetComponent<CarLoad>();
+            Cargo = GetComponent<CarCargo>();
+            Trade = GetComponent<Trade>();
             keyRest = Key.localRotation;
             Spots = GetComponentsInChildren<Interactable>(true);
-            tailgateRest = Tailgate.localRotation;
+            hatchRest = Hatch.localRotation;
+            gateRest = Gate.localRotation;
             // Fixed values: swinging door triggers must not shift the balance.
             body.automaticCenterOfMass = false;
-            body.centerOfMass = new Vector3(0, .42f, .02f);
+            body.centerOfMass = new Vector3(0, .66f, .45f);
             body.automaticInertiaTensor = false;
-            body.inertiaTensor = new Vector3(1900, 2100, 750);
+            body.inertiaTensor = new Vector3(10500, 11500, 2300);
             body.inertiaTensorRotation = Quaternion.identity;
             body.isKinematic = true;
             Load.Begin();
-            for (int i = 0; i < Seats; i++)
+            for (int i = 0; i < Seats; i++) doorRest[i] = Doors[i].localRotation;
+            for (int i = 0; i < WheelCount; i++)
             {
-                doorRest[i] = Doors[i].localRotation;
                 wheelRest[i] = WheelMeshes[i].localRotation;
                 wheelRestPos[i] = WheelMeshes[i].localPosition;
                 Wheels[i].ConfigureVehicleSubsteps(6, 12, 15);
@@ -266,7 +278,8 @@ namespace Yol
         // --- server --------------------------------------------------------------------
 
         public void ServerToggleDoor(int i) => doorBits.Value ^= (byte)(1 << i);
-        public void ServerToggleTrunk() => doorBits.Value ^= TailgateBit;
+        public void ServerToggleTrunk() => doorBits.Value ^= HatchBit;
+        public void ServerToggleGate() => doorBits.Value ^= GateBit;
 
         public void ServerSetDriver(ulong clientId)
         {
@@ -289,6 +302,9 @@ namespace Yol
         }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+        /// Playtest hook: driven by the test, with nobody at the wheel.
+        public bool DevDriven;
+
         /// Playtest hook, server only.
         public void DevFuel(float litres) => fuel.Value = exactFuel = litres;
 #endif
@@ -350,7 +366,7 @@ namespace Yol
         public void Recover()
         {
             if (body.linearVelocity.magnitude > 3 || JackedWheel >= 0) return;
-            body.position += Vector3.up * 1.1f;
+            body.position += Vector3.up * 1.4f;
             body.rotation = Quaternion.Euler(0, transform.eulerAngles.y, 0);
             body.linearVelocity = body.angularVelocity = Vector3.zero;
         }
@@ -359,6 +375,9 @@ namespace Yol
         {
             if (!IsSpawned || !IsOwner) return;
             bool driven = Occupant(0);
+#if DEVELOPMENT_BUILD
+            driven |= DevDriven;
+#endif
             if (!driven) { input = Vector2.zero; handbrake = true; }
 
             float dt = Time.fixedDeltaTime;
@@ -487,8 +506,10 @@ namespace Yol
                 Doors[i].localRotation = Quaternion.Euler(0, a, 0) * doorRest[i];
             }
 
-            tailgatePose = Mathf.MoveTowards(tailgatePose, IsSpawned && TrunkOpen ? 1 : 0, dt * 1.9f);
-            Tailgate.localRotation = Quaternion.Euler(Mathf.SmoothStep(0, 1, tailgatePose) * TailgateAngle, 0, 0) * tailgateRest;
+            hatchPose = Mathf.MoveTowards(hatchPose, IsSpawned && TrunkOpen ? 1 : 0, dt * 1.9f);
+            Hatch.localRotation = Quaternion.Euler(0, 0, Mathf.SmoothStep(0, 1, hatchPose) * HatchAngle) * hatchRest;
+            gatePose = Mathf.MoveTowards(gatePose, IsSpawned && GateOpen ? 1 : 0, dt * 1.7f);
+            Gate.localRotation = Quaternion.Euler(-gatePose * gatePose * GateAngle, 0, 0) * gateRest; // falls open
 
             float smoothSteer = Mathf.Lerp(SteeringWheelAngle, ctl.x * 110, 1 - Mathf.Exp(-14 * dt));
             SteeringWheelAngle = smoothSteer;
@@ -526,12 +547,20 @@ namespace Yol
         /// Free standing spot beside a seat's door, falling back to other sides of the car.
         public Vector3 ExitPoint(int seat)
         {
-            float side = seat % 2 == 0 ? -1 : 1, z = SeatAnchors[seat].localPosition.z - (seat < 2 ? .1f : .3f); // clear of the open door
-            Vector3[] spots = { new(side * 1.5f, 0, z), new(-side * 1.5f, 0, z), new(0, 0, -3f), new(0, 0, 3f) };
+            float side = seat % 2 == 0 ? -1 : 1, z = SeatAnchors[seat].localPosition.z - .1f; // clear of the open door
+            Vector3[] spots = { new(side * 1.75f, 0, z), new(-side * 1.75f, 0, z), new(0, 0, -4.5f), new(0, 0, 4.2f) };
             foreach (var s in spots)
                 if (Stand(s, out var p) && !Physics.CheckCapsule(p + Vector3.up * .5f, p + Vector3.up * 1.4f, .27f, groundMask, QueryTriggerInteraction.Ignore))
                     return p;
             return transform.position + Vector3.up * 2.2f;
+        }
+
+        /// On the ground behind the bed.
+        public Vector3 ClimbDownPoint(float x)
+        {
+            foreach (float z in new[] { -4.35f, -5f })
+                if (Stand(new Vector3(x, 0, z), out var p) && !Physics.CheckCapsule(p + Vector3.up * .5f, p + Vector3.up * 1.4f, .27f, groundMask, QueryTriggerInteraction.Ignore)) return p;
+            return ExitPoint(1);
         }
 
         bool Stand(Vector3 local, out Vector3 p)

@@ -123,3 +123,23 @@ def starter():
 
 starter()
 once("Cough", .42, [(1, .055, 66), (.55, .07, (170, .9)), (.30, .05, 122), (.12, .06, (430, .7))], .12)
+
+
+def ratchet():
+    """A strap pulled tight: a few dull clicks, each a little higher."""
+    n = int(RATE * .55)
+    t = np.arange(n) / RATE
+    x = np.zeros(n)
+    for k in range(5):
+        u = t - .03 - k * .085
+        hit = shape(rng.normal(0, 1, n), lambda f: bump(f, 750 + 60 * k, .5))
+        x += (u > 0) * np.exp(-np.maximum(u, 0) / .012) * (hit / hit.std() + 1.2 * np.sin(2 * math.pi * (180 + 14 * k) * u))
+    x *= np.minimum(1, (.55 - t) / .04)
+    save("Ratchet", x, .09)
+
+
+
+once("Thud", .40, [(1, .055, 92), (.7, .045, (240, .8)), (.35, .05, 171), (.2, .035, (640, .7))], .13)
+once("Crack", .45, [(1, .030, (900, .9)), (.7, .050, (420, .8)), (.5, .025, (1500, .7)), (.5, .05, 110)], .11)
+ratchet()
+once("Cash", .80, [(1, .16, 1047), (.7, .22, 1568), (.35, .12, 2093), (.3, .03, (700, 1))], .07)

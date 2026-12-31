@@ -1,6 +1,6 @@
 # Yola Çık
 
-4 kişilik co-op araba sürme prototipi. Unity 6000.3.10f1, URP, Netcode for GameObjects 2.14.
+4 kişilik co-op kamyonculuk prototipi: biri sürer, ötekiler kasada yükü tutar. Unity 6000.3.10f1, URP, Netcode for GameObjects 2.14.
 
 ## Oynamak
 
@@ -20,13 +20,13 @@
 | Tuş | Yaya | Şoför |
 |---|---|---|
 | WASD | yürü | gaz, fren/geri, direksiyon |
-| E | kapı, koltuk, bagaj, eşya al; basılı tut: doldur, kaldır, tamir, tuvalet | kapı, inme |
+| E | kapı, koltuk, kasa, alet dolabı, eşya al; basılı tut: doldur, kaldır, tamir, tuvalet | kapı, inme |
 | 1-6, tekerlek | eşya seç | eşya seç |
 | Sol tık | ye, iç, arkadaşına ver | ye, iç |
 | G / B | eşyayı at / çantayı bırak | camdan at |
 | Boşluk | zıpla | el freni |
 | F | | motoru çalıştır, durdur |
-| Shift / R | koş | R: arabayı düzelt |
+| Shift / R | koş | R: kamyonu düzelt |
 
 **Gamepad** takılıysa kendiliğinden çalışır, ekrandaki tuş adları da ona göre değişir (Xbox adlarıyla):
 
@@ -40,7 +40,25 @@
 | Yön tuşları | aşağı: eşyayı at, sol: çantayı bırak | aşağı: camdan at, yukarı: arabayı düzelt |
 | Start | menü | menü |
 
-Binmek: kapıya E, koltuğa E, kapıya tekrar E. İnmek: kapıya E, açık boşluğa bakıp E.
+Binmek: kapıya E, koltuğa E, kapıya tekrar E. İnmek: kapıya E, açık boşluğa bakıp E. Kabinde iki koltuk var, ötekiler arkadan kasaya çıkar.
+
+| Tuş | Kasada |
+|---|---|
+| E basılı | baktığın yükü tut; tutarken fareyle kaymanın tersine it |
+| Sol tık | yükü kaldır, sonra E ile başka yere koy |
+| F | kayışla bağla, gevşeyen kayışı sık, çöz |
+| E (arkada) | aşağı bakınca kapağı aç kapat, dışarı bakınca in |
+
+## Yük taşımak
+
+1. Köydeki karpuzu ve yumurtayı ya da benzinlikteki buzdolabını al, kamyonun arkasına götür. Kasa kapağı açıkken **Kasaya yükle**.
+2. Öteki yere sür. Köy ile benzinlik arasındaki kısa yol kayalarla kapalı, uzun yoldan gidilir.
+3. Malı teslim masasına götür. Para, malın ne kadar sağlam geldiğine göre ortak kasaya girer.
+
+- **Yük** frende, virajda ve çukurda kayar. Buzdolabı devrilir. Kapak açıksa mallar yola düşer; durup geri alabilirsin.
+- **Tutmak:** ortadaki halkada top kenara kaçar, fareyle geri it. Top halkadan çıkarsa yük elinden kayar. Aynı yükü iki kişi tutarsa kolaylaşır.
+- **Kayış:** üç tane var. Kamyon dururken bağlanır, sert sürüşte gevşer, yolda sıkılabilir. Az kişiyle oynarken işe yarar.
+- Malların ağırlığı, kayması ve dayanıklılığı `Items.cs`, kasanın davranışı `CarCargo.cs`, tutma hissi `BedRider.cs` içindedir.
 
 ## Sürüş
 
@@ -57,11 +75,11 @@ Binmek: kapıya E, koltuğa E, kapıya tekrar E. İnmek: kapıya E, açık boşl
 
 - **Çarpma** motoru zayıflatır, direksiyonu bir yana çektirir, kaportayı ezer. Yarının altına düşen motor duman çıkarır ve tekler. Harap motor bile çalışır, yalnızca çok yavaştır.
 - **Lastikler** çukura hızlı girince ve yakın çarpmalarda yıpranır, sonunda patlar. Patlak lastik arabayı yavaşlatır ve o yana çeker. Hız göstergesinin üstünde neyin bozuk olduğu yazar.
-- **Teker değiştirmek:** arabayı durdur, bagajdan krikoyu al, tekerin başında E'yi basılı tut. Sonra tekeri sök, yere bırak, yedeği bagajdan getir, tak ve krikoyu geri al. Araba krikodayken gitmez.
+- **Teker değiştirmek:** arabayı durdur, alet dolabından krikoyu al, tekerin başında E'yi basılı tut. Sonra tekeri sök, yere bırak, yedeği kabinin arkasından getir, tak ve krikoyu geri al. Araba krikodayken gitmez.
 - **Motoru onarmak:** cebinde tamir takımı varken kaputun önünde E'yi basılı tut. Takım 3 kez kullanılır; motoru, direksiyonu ve kaportayı birlikte düzeltir.
-- **Bagaj:** arkadan E ile aç. 2 teker, 2 bidon ve 6 küçük eşya sığar. Elindekini koymak için boş yere, almak için eşyaya bak. Kapağı kapatmak için kapağa bak. Bagaj açıkken sert çarparsan bir eşya düşer.
+- **Alet dolabı:** sağda, kasanın altında. E ile aç. 2 bidon ve 6 küçük eşya sığar. Elindekini koymak için boş yere, almak için eşyaya bak. Kapatmak için kapağa bak. Dolap açıkken sert çarparsan bir eşya düşer. İki yedek teker kabinin arkasında durur.
 
-Yolculuğa bagajda yedek teker, bidon, kriko ve tamir takımıyla çıkılır. Benzinlikte yenileri vardır. Hasar ayarları `CarDamage.cs` içindedir.
+Yolculuğa yedek teker, bidon, kriko ve tamir takımıyla çıkılır. Benzinlikte yenileri vardır. Hasar ayarları `CarDamage.cs` içindedir.
 
 Sürüş ayarları `Car.cs` (**Feel**, **Grip**, **Help in a slide**) ve `Engine.cs` içindedir. Değiştirince `Tools/playtest.sh <klasör> drive` hızlanma, fren ve kayma açılarını ölçer.
 
@@ -72,9 +90,9 @@ Esc menüsündeki **Kamera hareketi** ayarı baş hareketini ve sarsıntıyı az
 - **Tokluk ve su** azalır. Biri biterse bayılırsın. Arkadaşın **ilk yardım çantasıyla** 90 saniye içinde kaldırabilir. Kimse gelmezse ölürsün: eşyaların olduğun yerde kalır, benzinlikte uyanırsın. Ayakta kimse yoksa bu 8 saniye sürer.
 - **Tuvalet** yedikçe ve içtikçe dolar. Benzinlikteki WC'yi ya da bir çalıyı kullan. Çalıda tuvalet kâğıdın yoksa veya altına kaçırırsan kötü kokarsın; çeşmede yıkanırsın.
 - **Eşya:** 2 cebin var. Sırt çantası 4 yer daha açar, bırakılınca içindekiler onunla kalır.
-- **Benzin:** bidonu bagajdan al, sol arkadaki depo kapağında E'yi basılı tut. Boş bidonu benzinlikteki pompada doldur.
+- **Benzin:** bidonu alet dolabından al, soldaki depo kapağında E'yi basılı tut. Boş bidonu benzinlikteki pompada doldur.
 
-Benzinlik, başlangıçtan ileri doğru yaklaşık 170 metrede. Rafları 90 saniyede bir yenilenir.
+Yolculuk köyde başlar. Benzinliğin rafları 90 saniyede, mallar 45 saniyede bir yenilenir.
 
 Süreler `Player` prefabındaki **Needs**, yakıt `Car` prefabındaki **Fuel**, yiyecek değerleri `Items.cs` içinde ayarlanır. Prefablar yeniden oluşturulunca Inspector değişiklikleri silinir; kalıcı değişikliği kodda yap.
 
@@ -93,10 +111,13 @@ Modellerin rengi köşe renklerindedir; açık-koyu geçişi, kenar parlaması v
 | `PlayerBody.cs` | vücut pozu: yürüyüş, oturma, eller direksiyonda, ayaklar pedalda |
 | `Car.cs` | kapılar, araba fiziği ve sürüş ayarları (Inspector'da "Feel", "Grip") |
 | `Engine.cs` | motor devri, tork ve otomatik vites |
+| `CarCargo.cs` | kasadaki yük: kayma, devrilme, düşme, kayışlar |
+| `BedRider.cs` | kasada yürümek, yükü tutmak, koymak, bağlamak |
+| `Trade.cs` | ortak para ve teslim |
 | `CarLoad.cs` | yolcuların, eşyaların ve benzinin ağırlığı, ağırlık merkezi |
 | `CarEffects.cs` | motor, marş, lastik, tümsek ve çarpma sesi, toz, egzoz, su sıçraması |
 | `GameInput.cs`, `Rumble.cs` | klavye, fare ve gamepad; gamepad titreşimi |
-| `CarCrash.cs` | çarpmanın şiddeti, elden fırlayan ve bagajdan düşen eşyalar |
+| `CarCrash.cs` | çarpmanın şiddeti, elden fırlayan ve dolaptan düşen eşyalar |
 | `CarDamage.cs` | motor, direksiyon, lastik ve kaporta hasarı, duman |
 | `CameraFeel.cs` | arabadayken baş hareketi, sarsıntı, hızla genişleyen görüş |
 | `Atmosphere.cs` | vadideki pusun rengi ve yüksekliği |
@@ -128,7 +149,7 @@ Oyun şimdilik Valve'ın herkese açık test numarası 480 ile çalışır; Stea
 Modeller `ArtSource/*.py` ile Blender 4.4'te üretilir:
 
 ```
-blender -b -P ArtSource/car.py
+blender -b -P ArtSource/truck.py
 ```
 
 Sonra Unity'de **Yola Çık > Sahneyi ve prefabları yeniden oluştur**. Bu komut `Drive.unity` sahnesinin ve `Prefabs/` klasörünün üzerine yazar.
@@ -146,6 +167,6 @@ Yolun çukurları, tümsekleri ve suları `ArtSource/world.py` içindeki "road s
 ## Test
 
 `Tools/unity.sh BuildTest`, ardından `Tools/playtest.sh <klasör>` (4 kişi) veya `Tools/playtest.sh <klasör> solo`.
-`drive` sürüşü ölçer: vites, tutunma, kayma, ses. `road` bozuk yolu, kamera hareketini ve iki kişiyle çarpmayı dener. `feel` marşı, dolu arabayı ve sanal bir gamepad'i dener. `car` koltuklardan görüşü, bagajı, teker değişimini ve motor tamirini dener. `goods` eşyaları, benzinliği ve yakıtı, `rescue` iki kişiyle bayılma ve yardımlaşmayı dener.
+`drive` sürüşü ölçer: vites, tutunma, kayma, ses. `road` bozuk yolu, kamera hareketini ve iki kişiyle çarpmayı dener. `feel` marşı, dolu arabayı ve sanal bir gamepad'i dener. `car` koltuklardan görüşü, alet dolabını, teker değişimini ve motor tamirini dener. `bed` yüklemeyi, tutmayı, bağlamayı, üç hızda yükün halini ve başka bilgisayardaki birinin tutmasını dener. `goods` eşyaları, benzinliği ve yakıtı, `rescue` iki kişiyle bayılma ve yardımlaşmayı dener.
 `walk` karakterin yürüyüşünü çeker ve görüşün ne kadar sallandığını ölçer. `bench` dört sabit görüntüde bir karenin maliyetini, `sweep` grafik ayarlarının tek tek etkisini ölçer; bu ikisini tek başına çalıştır.
 `steam` aynı 4 kişilik testi Steam soketleriyle yapar, `steamroom` gerçek bir Steam odası açıp kapatır (ikisi için Steam açık olmalı).

@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace Yol
 {
-    /// Puts goods on the station's shelves and beside the car, and refills the shelves later. Server only.
+    /// Puts goods on the station's shelves, in both depots and beside the truck, and refills the shelves later. Server only.
     public class Station : MonoBehaviour
     {
         [Serializable]
@@ -15,6 +15,8 @@ namespace Yol
             public Transform At;
             /// Starting equipment: not replaced when taken.
             public bool Once;
+            /// Goods to trade: the depot they belong to, else 255.
+            public byte Depot = 255;
             [NonSerialized] public Item Item;
             [NonSerialized] public float Empty;
         }
@@ -27,7 +29,9 @@ namespace Yol
         public Item ItemPrefab;
         public Goods[] Stock;
         public Transform Rest;
-        public float RestockSeconds = 90;
+        public float RestockSeconds = 90, GoodsSeconds = 45;
+        /// Where goods are handed in, in the order of Trade.Places.
+        public Interactable[] Depots;
 
         bool opened;
 
@@ -53,7 +57,7 @@ namespace Yol
                 if (g.Once || g.Item && g.Item.Untouched) continue;
                 g.Empty += Time.deltaTime;
                 // Things nobody uses must not pile up over a long game.
-                if (g.Empty < RestockSeconds || Item.All.Count(i => i.Kind == g.Kind) >= Stock.Count(s => s.Kind == g.Kind) + 6) continue;
+                if (g.Empty < (g.Depot == 255 ? RestockSeconds : GoodsSeconds) || Item.All.Count(i => i.Kind == g.Kind) >= Stock.Count(s => s.Kind == g.Kind) + 6) continue;
                 Put(g);
             }
         }
@@ -61,7 +65,7 @@ namespace Yol
         void Put(Goods g)
         {
             g.Empty = 0;
-            g.Item = Item.ServerSpawn(ItemPrefab, g.Kind, g.At.position, g.At.rotation);
+            g.Item = Item.ServerSpawn(ItemPrefab, g.Kind, g.At.position, g.At.rotation, g.Depot);
         }
     }
 }

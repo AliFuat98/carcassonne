@@ -95,7 +95,7 @@ def jerrycan():
 
 
 def spare():
-    return [place(o, (0, 0, .34), (0, 0, -90)) for o in wheel(1, (0, 0, 0))]
+    return [place(o, (0, 0, WHEEL_R), (0, 0, -90)) for o in wheel(1, (0, 0, 0))]
 
 
 def jack(h):
@@ -124,12 +124,122 @@ def tools():
     return ps
 
 
+# --- goods to trade ------------------------------------------------------------------------
+def melon(at, r, seed):
+    """A striped water melon."""
+    n, rings = 18, []
+    for q in np.linspace(.12, math.pi - .12, 9):
+        k = [1 + .02 * math.sin(3 * q + i * 2) for i in range(n)]
+        rings.append([(-r * 1.12 * math.cos(q), r * math.sin(q) * k[i] * math.cos(2 * math.pi * i / n), r * math.sin(q) * k[i] * math.sin(2 * math.pi * i / n)) for i in range(n)])
+    b = loft("m", rings, "moss:1@paint")
+    dark = slot(b, "teal:-2@paint")
+    for p in b.data.polygons:
+        if len(p.vertices) == 4 and round((math.atan2(p.center.z, p.center.y) / (2 * math.pi) * n - .5)) % 3 == 0:
+            p.material_index = dark
+    return place(b, at, (20 * math.sin(seed), 12 * math.cos(seed * 2), seed * 57))
+
+
+def melons(bad=False):
+    X, Y, Z = .60, .46, .27
+    ps = [box("floor", (0, 0, .02), (X, Y, .03), "ochre")]
+    for s in (-1, 1):
+        for z in (.065, .155, .245):
+            lean = 14 if bad and s < 0 and z > .2 else 0
+            ps.append(box("slat", (0, s * (Y / 2 - .008), z), (X, .016, .070), "ochre:1" if z < .2 else "gold@wood", .003, 1, rot=(0, lean, 0)))
+            ps.append(box("slat", (s * (X / 2 - .008), 0, z), (.016, Y - .03, .070), "ochre", .003, 1))
+        for x in (-1, 1):
+            ps.append(box("post", (x * (X / 2 - .028), s * (Y / 2 - .028), .14), (.034, .034, .27), "umber@wood", .004, 1))
+    r = .112
+    spots = [(-.17, -.10, .145), (.06, -.10, .15), (.18, .09, .145), (-.05, .10, .15), (-.20, .11, .14), (.19, -.11, .14), (-.07, 0, .305), (.12, .01, .31)]
+    for i, p in enumerate(spots):
+        if bad and i in (0, 3, 6):  # split open
+            half = blob("h", (0, 0, 0), (r, r, r * .5), "moss:-1@paint", 2)
+            ps.append(place(half, (p[0], p[1], p[2] - .02), (18, 12 * i, 0)))
+            ps.append(cyl("flesh", (p[0], p[1], p[2] + .030), r * .93, .012, "rust:1@flat", seg=16, rot=(18, 12 * i, 0)))
+            for k in range(5):
+                ps.append(box("seed", (p[0] + .05 * math.cos(k * 1.3), p[1] + .05 * math.sin(k * 1.3), p[2] + .044), (.008, .014, .004), "ink", rot=(18, 0, 60 * k)))
+        else:
+            ps.append(melon(p, r * (1 - .05 * (i % 3)), i * 1.7))
+    return ps
+
+
+def eggs(bad=False):
+    ps = []
+    for t in range(4):
+        tilt = (3 * t if bad else 0)
+        z = .022 + t * .062
+        ps.append(box("tray", (.012 * t * bad, 0, z), (.50, .50, .040), ("taupe@flat", "taupe:1@flat")[t % 2], .008, 1, rot=(0, tilt, 0), taper=(.97, .97)))
+        for x in range(5):  # the bumpy rim
+            for y in (-1, 1):
+                ps.append(box("bump", ((x - 2) * .098, y * .235, z + .026), (.055, .035, .020), "taupe@flat", rot=(0, tilt, 0)))
+    top = .022 + 3 * .062 + .030
+    for x in range(5):
+        for y in range(5):
+            broken = bad and (x * 3 + y * 5) % 4 != 0
+            at = ((x - 2) * .093, (y - 2) * .093, top + (.022 if not broken else 0))
+            if broken:
+                if (x + y) % 2:
+                    ps.append(cyl("white", (at[0], at[1], top - .004), .046, .006, "cream:4@ceramic", seg=9))
+                    ps.append(blob("yolk", (at[0], at[1], top), (.021, .021, .012), "gold:1@ceramic", 1))
+                else:
+                    ps.append(blob("shell", (at[0], at[1], top), (.030, .032, .016), "cream:2@ceramic", 1, (20, 30 * x, 0)))
+            else:
+                ps.append(blob("egg", at, (.032, .032, .042), ("cream:3", "cream:2", "sand:1")[(x + 2 * y) % 3] + "@ceramic", 2))
+    if not bad:
+        for a in (0, 90):
+            ps += [place(box("string", (0, 0, top - .010), (.52, .010, .008), "wine@fabric"), (0, 0, 0), (0, 0, a))]
+    return ps
+
+
+FRIDGE = (.60, .56, 1.25)
+
+
+def fridge(bad=False):
+    X, Y, Z = FRIDGE
+    ps = [box("b", (0, .025, .055 + (Z - .055) / 2), (X, Y - .05, Z - .055), "sage:2@paint", .055, 4)]
+    door = [box("d", (0, -Y / 2 + .025, .84), (X - .006, .055, Z - .87 + .44), "sage:3@paint", .026, 3),
+            box("h", (-.235, -Y / 2 - .030, .74), (.030, .030, .26), "stone@metal", .010, 2), box("h1", (-.235, -Y / 2 - .012, .84), (.022, .030, .022), "stone@metal"),
+            box("h2", (-.235, -Y / 2 - .012, .64), (.022, .030, .022), "stone@metal"),
+            box("badge", (.12, -Y / 2 - .008, 1.10), (.17, .014, .035), "gold@metal", .005, 1), box("line", (0, -Y / 2 - .005, .47), (X - .06, .008, .014), "stone@metal")]
+    low = [box("l", (0, -Y / 2 + .025, .25), (X - .006, .055, .33), "sage:3@paint", .024, 3), box("lh", (0, -Y / 2 - .012, .37), (.18, .024, .022), "stone@metal", .006, 1)]
+    if bad:  # door hangs open, dented and scratched
+        for o in door:
+            place(o, (-X / 2, Y / 2 - .03, 0))
+            place(o, (0, 0, 0), (0, 0, 0))
+            place(o, (X / 2, -Y / 2 + .03, 0), (4, 0, 24))
+        ps.append(box("in", (0, -Y / 2 + .045, .84), (X - .08, .012, .74), "ink@paint", .004, 1))
+        for x, z, a in ((.12, .30, 35), (-.10, .20, -20), (.20, .95, 60)):
+            ps.append(box("scratch", (x, -Y / 2 - .004, z), (.14, .010, .012), "rust:-1@paint", rot=(0, a, 0)))
+        for s in (-1, 1):
+            ps.append(blob("dent", (s * X / 2, .06, .72 - s * .2), (.010, .11, .14), "sage@paint", 2))
+    ps += door + low
+    for x in (-.22, .22):
+        for y in (-.19, .21):
+            ps.append(cyl("foot", (x, y, .030), .030, .060, "ink@rubber", seg=10))
+    return ps
+
+
+def strap(w, d, h):
+    """A webbing strap over the top and down both sides, with its ratchet."""
+    g, t = .008, .010
+    ps = [box("top", (0, 0, h + g), (w + 2 * g + t, .050, t), "gold@fabric")]
+    for s in (-1, 1):
+        ps += [box("side", (s * (w / 2 + g), 0, h / 2), (t, .050, h), "gold@fabric"), box("ring", (s * (w / 2 + g + .010), 0, .02), (.030, .080, .040), "stone@metal", .006, 1)]
+    ps += [box("ratchet", (w * .22, 0, h + .026), (.11, .066, .030), "stone@metal", .008, 1), box("lever", (w * .22 + .03, 0, h + .044), (.10, .050, .014), "wine@paint", .004, 1)]
+    return ps
+
+
 KINDS = {"Canteen": canteen, "Apple": apple, "Can": can, "Sandwich": sandwich, "Paper": paper, "FirstAid": firstaid, "Bag": bag, "Jerrycan": jerrycan,
-         "Wheel": spare, "Jack": lambda: jack(.12), "Tools": tools}
+         "Wheel": spare, "Jack": lambda: jack(.12), "Tools": tools, "Melons": melons, "Eggs": eggs, "Fridge": fridge}
+MORE = {"MelonsBad": lambda: melons(True), "EggsBad": lambda: eggs(True), "FridgeBad": lambda: fridge(True),
+        "MelonsStrap": lambda: strap(.60, .46, .42), "EggsStrap": lambda: strap(.50, .50, .30), "FridgeStrap": lambda: strap(.60, .56, 1.25)}
 obs = {}
 for n, f in KINDS.items():
     obs[n] = finish(join(n, f()), 42)
     print(f"  {n}: {tris([obs[n]])} {tuple(round(v, 3) for v in obs[n].dimensions)}")
+for n, f in MORE.items():
+    obs[n] = finish(join(n, f()), 42)
+    print(f"  {n}: {tris([obs[n]])}")
 obs["JackUp"] = finish(join("JackUp", jack(.46)), 42)  # the jack while it holds the car
 export(os.path.join(ART, "Models", "Items.fbx"))
 
@@ -153,7 +263,13 @@ if p:
     for o in [o for o in bpy.data.objects if o.type in ("LIGHT", "CAMERA")]:
         bpy.data.objects.remove(o)
     sc.render.film_transparent = False
-    for i, ob in enumerate(obs.values()):
+    big = [n for n in obs if n.startswith(("Mel", "Egg", "Fri"))]
+    for i, (n, ob) in enumerate((n, o) for n, o in obs.items() if n not in big):
         ob.location.x = (i - 5.5) * -.36
     obs["Wheel"].location.y = .5
+    for i, n in enumerate(big):
+        obs[n].location = ((i % 6 - 2.5) * -.8, 20, 0)
+    for n in ("Melons", "Eggs", "Fridge"):
+        obs[n + "Strap"].location = obs[n].location
+    render_preview(p + "_goods", [((.6, 15.6, 2.3), (.4, 20, .45), 40)], (1500, 700))
     render_preview(p, [((0, -3.2, 1.1), (0, 0, .16), 28), ((0, 3.2, 1.1), (0, 0, .16), 28), ((-1.5, -1.6, .7), (-1.5, 0, .14), 42)], (1500, 480))

@@ -37,7 +37,7 @@ namespace Yol
             return wide * Options.Motion;
         }
 
-        /// Moves the camera pose of someone sitting in the car.
+        /// Moves the camera pose of someone in the cab or on the bed.
         public void Apply(Car now, float dt, ref Vector3 position, ref Quaternion rotation)
         {
             if (now != car)

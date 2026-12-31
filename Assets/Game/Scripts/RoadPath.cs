@@ -8,8 +8,8 @@ namespace Yol
         public static RoadPath Instance { get; private set; }
 
         public Vector3[] Points;
-        /// Middle of the station's trodden yard, 21 x 20 m.
-        public Transform Yard;
+        /// Middles of the trodden yards of the station and the village, 21 x 20 m.
+        public Transform[] Yards = System.Array.Empty<Transform>();
 
         /// x, y, z middle of the water, w its radius.
         public Vector4[] Puddles = System.Array.Empty<Vector4>();
@@ -40,10 +40,14 @@ namespace Yol
 #endif
             float road = Mathf.InverseLerp(FirmHalfWidth, GrassFrom, Distance(p));
             if (InPuddle(p)) road = Mathf.Max(road, .6f); // mud
-            if (road == 0 || !Yard) return road;
-            Vector3 l = Yard.InverseTransformPoint(p);
-            float outside = Mathf.Max(Mathf.Abs(l.x) - 10.5f, Mathf.Abs(l.z) - 11);
-            return Mathf.Min(road, Mathf.InverseLerp(.8f, 2.6f, outside));
+            if (road == 0) return road;
+            foreach (var yard in Yards)
+            {
+                Vector3 l = yard.InverseTransformPoint(p);
+                float outside = Mathf.Max(Mathf.Abs(l.x) - 10.5f, Mathf.Abs(l.z) - 11);
+                road = Mathf.Min(road, Mathf.InverseLerp(.8f, 2.6f, outside));
+            }
+            return road;
         }
 
         public bool InPuddle(Vector3 p)

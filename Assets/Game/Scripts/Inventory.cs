@@ -90,7 +90,8 @@ namespace Yol
             switch (it.Place.Where)
             {
                 case ItemWhere.Ground: break;
-                case ItemWhere.OnCar when it.Car && it.Car.TrunkOpen: break;
+                case ItemWhere.OnCar when it.Car && it.Car.InReach(it.Place.Index): break;
+                case ItemWhere.Bed when it.Car && (player.Bed == it.Car || !player.Bed && it.Car.GateOpen): break;
                 case ItemWhere.UnderCar when it.Car && it.Car.Damage.Mounted(it.Place.Index): break;
                 default: return;
             }
@@ -105,7 +106,7 @@ namespace Yol
                     if (Bag) return false;
                     it.ServerPut(ItemWhere.Worn, NetworkObjectId);
                     return true;
-                case ItemKind.Jerrycan or ItemKind.Wheel:
+                case ItemKind.Jerrycan or ItemKind.Wheel or ItemKind.Melons or ItemKind.Eggs or ItemKind.Fridge:
                     if (Hands || !player.CanCarry(it.Kind)) return false;
                     it.ServerPut(ItemWhere.Hands, NetworkObjectId);
                     return true;
@@ -140,7 +141,29 @@ namespace Yol
                 it.ServerDrop(from, c.rotation, player.Car.Velocity + c.right * (side * 1.4f) + Vector3.up);
                 return;
             }
+            if (player.Bed)
+            {
+                // Goods go down on the bed. Anything else flies over the side.
+                Transform b = player.Bed.transform;
+                Vector3 feet = player.Rider.Feet;
+                if (it.Info.Goods)
+                {
+                    if (player.Bed.Cargo.FindSpot(it, new Vector2(feet.x, feet.z + .5f), 0, 5, CarCargo.Front, out var spot)) player.Bed.Cargo.ServerPlace(it, spot, 0);
+                    return;
+                }
+                float to = Vector3.Dot(player.Aim * Vector3.forward, b.right) < 0 ? -1 : 1;
+                it.ServerDrop(b.TransformPoint(new Vector3(to * 1.45f, CarCargo.Floor + 1.1f, feet.z)), b.rotation, player.Bed.Velocity + b.right * (to * 1.6f) + Vector3.up);
+                return;
+            }
             Quaternion aim = player.Aim;
+            if (it.Info.Goods)
+            {
+                // Set down, not thrown.
+                Vector3 ahead = Vector3.ProjectOnPlane(aim * Vector3.forward, Vector3.up).normalized, chest = transform.position + Vector3.up * .5f;
+                float clear = Physics.Raycast(chest, ahead, out var wall, 1.1f, 1, QueryTriggerInteraction.Ignore) ? Mathf.Max(0, wall.distance - .4f) : .75f;
+                it.ServerDrop(transform.position + ahead * clear + Vector3.up * .12f, Quaternion.LookRotation(ahead), Vector3.zero);
+                return;
+            }
             Vector3 eye = transform.position + Vector3.up * 1.3f, dir = aim * Vector3.forward;
             float room = Physics.Raycast(eye, dir, out var hit, .8f, 1, QueryTriggerInteraction.Ignore) ? hit.distance - .25f : .55f;
             it.ServerDrop(eye + dir * Mathf.Max(0, room), Quaternion.Euler(0, aim.eulerAngles.y, 0), dir * 2.4f + Vector3.up * .8f);
@@ -149,8 +172,9 @@ namespace Yol
         /// A crash: what was in the hands flies on through the windscreen.
         public void ServerFling(Vector3 speed)
         {
-            Transform c = player.Car.transform;
-            Vector3 from = player.Car.SeatAnchors[player.SeatIndex].position + c.up * .75f + c.forward * .5f;
+            Transform c = player.Ride.transform;
+            Vector3 from = player.Bed ? player.transform.position + c.up * 1.2f + c.right * (Mathf.Sign(player.Rider.Feet.x) * 1.3f) : player.Car.SeatAnchors[player.SeatIndex].position + c.up * .75f + c.forward * .5f;
+            if (Held.Info.Goods) Held.ServerHurt(Held.Info.Fall + .2f);
             Held.ServerDrop(from, c.rotation, speed * .7f + Vector3.up * 2.2f);
         }
 
@@ -161,7 +185,7 @@ namespace Yol
             foreach (var it in Item.All.ToArray())
             {
                 if (it.Place.Holder != NetworkObjectId || it.Place.Where is not (ItemWhere.Slot or ItemWhere.Hands or ItemWhere.Worn)) continue;
-                if (player.Car) { ServerThrow(it); continue; }
+                if (player.Ride) { ServerThrow(it); continue; }
                 Vector3 side = Quaternion.Euler(0, 70 * n++, 0) * Vector3.forward;
                 it.ServerDrop(transform.position + Vector3.up * .5f + side * .45f, Quaternion.LookRotation(side), side * .6f);
             }
@@ -203,7 +227,7 @@ namespace Yol
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
         public void WorkRpc(InteractKind kind, int index)
         {
-            if (player.Down || player.Car || !NearA(kind, index, out var spot)) return;
+            if (player.Down || player.Ride || !NearA(kind, index, out var spot)) return;
             var can = Can;
             switch (kind)
             {
@@ -215,7 +239,7 @@ namespace Yol
                     can.ServerSetAmount(can.Amount - spot.Car.ServerRefuel(can.Amount));
                     break;
                 case InteractKind.Trunk:
-                    if (!spot.Car.TrunkOpen || !Held) break;
+                    if (!Held || !spot.Car.TrunkOpen && Held.Kind != ItemKind.Wheel) break;
                     int free = spot.Car.FreeTrunkSlot(Held.Kind);
                     if (free >= 0) Held.ServerPut(ItemWhere.OnCar, spot.Car.NetworkObjectId, free);
                     break;

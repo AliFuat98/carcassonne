@@ -12,7 +12,7 @@ namespace Yol
         [Tooltip("Tyres hold less per kilo when loaded: 0 not at all, 1 a full car corners like an empty one with much worse tyres")]
         [Range(0, 1)] public float Sensitivity = .3f;
         /// Where the fuel sits, and what a litre weighs.
-        public Vector3 TankAt = new(0, .45f, -1.55f);
+        public Vector3 TankAt = new(-.80f, .72f, -.52f);
         const float LitreOfFuel = .75f, Interval = .25f;
 
         Car car;
@@ -51,6 +51,8 @@ namespace Yol
 
         Vector3 Seat(int i) => car.SeatAnchors[i].localPosition + new Vector3(0, .15f, .05f);
 
+        static Vector3 Standing(Player p) => p.Rider.Feet + Vector3.up * (CarCargo.Floor + .8f);
+
         void Weigh()
         {
             mass = tuned;
@@ -64,10 +66,11 @@ namespace Yol
             Add(car.Fuel * LitreOfFuel, TankAt);
             foreach (var p in Player.All)
                 if (p.Car == car) Add(Person, Seat(p.SeatIndex));
+                else if (p.Bed == car) Add(Person, Standing(p));
             foreach (var it in Item.All)
                 if (Find(it, out var at)) Add(it.Info.WeightOf(it.Amount), at);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            for (int i = 1; i <= DevFriends; i++) Add(Person, Seat(i));
+            for (int i = 1; i <= DevFriends; i++) Add(Person, i < Car.Seats ? Seat(i) : new Vector3(i % 2 == 0 ? -.4f : .4f, CarCargo.Floor + .8f, -1.8f));
 #endif
             centre = moment / mass;
         }
@@ -89,10 +92,17 @@ namespace Yol
                 at = car.TrunkSlots[place.Index].localPosition;
                 return true;
             }
+            if (place.Where == ItemWhere.Bed)
+            {
+                if (place.Holder != car.NetworkObjectId) return false;
+                var b = it.Bed;
+                at = new Vector3(b.At.x, CarCargo.Floor + b.TallOf(it.Info) / 2, b.At.y);
+                return true;
+            }
             if (place.Where is not (ItemWhere.Slot or ItemWhere.Hands or ItemWhere.Worn)) return false;
             var p = Player.ById(place.Holder);
-            if (!p || p.Car != car) return false;
-            at = Seat(p.SeatIndex);
+            if (!p || p.Ride != car) return false;
+            at = p.Car ? Seat(p.SeatIndex) : Standing(p);
             return true;
         }
 
@@ -107,9 +117,9 @@ namespace Yol
             // Someone sitting down is not a hammer blow.
             float dt = Time.fixedDeltaTime;
             if (Mathf.Abs(body.mass - mass) < .01f && (body.centerOfMass - centre).sqrMagnitude < 1e-8f) return;
-            body.mass = Mathf.MoveTowards(body.mass, mass, 300 * dt);
+            body.mass = Mathf.MoveTowards(body.mass, mass, 600 * dt);
             body.centerOfMass = Vector3.MoveTowards(body.centerOfMass, centre, .15f * dt);
-            body.inertiaTensor = Vector3.MoveTowards(body.inertiaTensor, inertia, 1500 * dt);
+            body.inertiaTensor = Vector3.MoveTowards(body.inertiaTensor, inertia, 6000 * dt);
         }
     }
 }

@@ -24,7 +24,7 @@ namespace Yol.EditorTools
 
         [Serializable] class Prop { public string kind; public float x, y, z, yaw, scale; }
         [Serializable] class Spawn { public float x, y, z, yaw; }
-        [Serializable] class World { public Spawn spawn, station; public Vector3[] road; public Vector4[] puddles; public Prop[] items; }
+        [Serializable] class World { public Spawn spawn, station, village; public Vector3[] road; public Vector4[] puddles; public Prop[] items; }
 
         static readonly Dictionary<string, Material> mats = new();
 
@@ -296,7 +296,7 @@ namespace Yol.EditorTools
         // --- sounds ------------------------------------------------------------------------------------------
 
         /// Sound name and, for the engine, the rpm it plays at. ArtSource/sounds.py makes them.
-        static readonly (string name, float rpm)[] CarSounds = { ("Engine_Low", 1000), ("Engine_Mid", 2300), ("Engine_High", 4000), ("Roll", 0), ("Skid", 0), ("Bump", 0), ("Crash", 0), ("Splash", 0), ("Burst", 0), ("Starter", 0), ("Cough", 0) };
+        static readonly (string name, float rpm)[] CarSounds = { ("Engine_Low", 1000), ("Engine_Mid", 2300), ("Engine_High", 4000), ("Roll", 0), ("Skid", 0), ("Bump", 0), ("Crash", 0), ("Splash", 0), ("Burst", 0), ("Starter", 0), ("Cough", 0), ("Thud", 0), ("Crack", 0), ("Ratchet", 0), ("Cash", 0) };
 
         static void Sounds()
         {
@@ -345,7 +345,7 @@ namespace Yol.EditorTools
 
         static void Models()
         {
-            foreach (var n in new[] { "Car", "Character", "Terrain", "Props", "Items", "Station" })
+            foreach (var n in new[] { "Truck", "Character", "Terrain", "Props", "Items", "Station", "Village" })
             {
                 string p = Root + "Art/Models/" + n + ".fbx";
                 AssetDatabase.ImportAsset(p);
@@ -354,7 +354,7 @@ namespace Yol.EditorTools
                 imp.avatarSetup = ModelImporterAvatarSetup.NoAvatar;
                 imp.importAnimation = false;
                 imp.importCameras = imp.importLights = imp.importBlendShapes = false;
-                imp.isReadable = n is "Props" or "Terrain" or "Station" or "Car"; // the car's body crumples
+                imp.isReadable = n is "Props" or "Terrain" or "Station" or "Village" or "Truck"; // the truck's nose crumples
                 imp.importNormals = ModelImporterNormals.Import;
                 imp.importTangents = ModelImporterTangents.CalculateMikk;
                 // Simpler versions for the distance, chosen by size on screen. They share the vertices, so they cost little memory.
@@ -404,7 +404,7 @@ namespace Yol.EditorTools
                     k.sharedMesh = mesh;
                     k.convex = c.name != "Ramp";
                 }
-                else if (c.name == "Fence")
+                else if (c.name is "Fence" or "Barrier")
                 {
                     var k = g.AddComponent<BoxCollider>();
                     k.center = new Vector3(0, .5f, 0);
@@ -451,17 +451,17 @@ namespace Yol.EditorTools
         static GameObject CarPrefab()
         {
             var root = new GameObject("Car") { layer = LayerCar };
-            var model = (GameObject)PrefabUtility.InstantiatePrefab(Model("Car"), root.transform);
+            var model = (GameObject)PrefabUtility.InstantiatePrefab(Model("Truck"), root.transform);
             foreach (var r in model.GetComponentsInChildren<MeshRenderer>())
                 if (r.name.Contains("Glass")) r.shadowCastingMode = ShadowCastingMode.Off;
 
             var rb = root.AddComponent<Rigidbody>();
-            rb.mass = 1200;
+            rb.mass = 2600;
             rb.linearDamping = .02f;
             rb.angularDamping = .25f;
             rb.collisionDetectionMode = CollisionDetectionMode.Continuous;
             var no = root.AddComponent<NetworkObject>();
-            no.DontDestroyWithOwner = true; // a driver who disconnects must not take the car along
+            no.DontDestroyWithOwner = true; // a driver who disconnects must not take the truck along
             no.AutoObjectParentSync = false;
             root.AddComponent<CarSync>();
             var car = root.AddComponent<Car>();
@@ -469,49 +469,54 @@ namespace Yol.EditorTools
 
             var slide = Mat<PhysicsMaterial>("CarBody.physicMaterial");
             slide.dynamicFriction = slide.staticFriction = .25f;
-            slide.bounciness = .08f;
+            slide.bounciness = .05f;
             var body = new[]
             {
-                Box<BoxCollider>(root.transform, "Hull", LayerCar, new Vector3(0, .74f, 0), new Vector3(1.68f, .56f, 4.2f), false),
-                Box<BoxCollider>(root.transform, "Cabin", LayerCar, new Vector3(0, 1.375f, -.72f), new Vector3(1.42f, .73f, 2.4f), false),
-                Box<BoxCollider>(root.transform, "Luggage", LayerCar, new Vector3(0, 1.89f, -.85f), new Vector3(1.1f, .30f, 1.65f), false),
+                Box<BoxCollider>(root.transform, "Nose", LayerCar, new Vector3(0, .98f, 2.60f), new Vector3(2.06f, .70f, 1.70f), false),
+                Box<BoxCollider>(root.transform, "Bonnet", LayerCar, new Vector3(0, 1.40f, 2.52f), new Vector3(1.10f, .40f, 1.40f), false),
+                Box<BoxCollider>(root.transform, "Cab", LayerCar, new Vector3(0, 1.62f, 1.10f), new Vector3(1.84f, 1.68f, 1.50f), false),
+                Box<BoxCollider>(root.transform, "Bed", LayerCar, new Vector3(0, 1.38f, -1.82f), new Vector3(2.20f, .76f, 3.78f), false),
+                Box<BoxCollider>(root.transform, "Locker", LayerCar, new Vector3(0, .74f, -.45f), new Vector3(2.06f, .56f, 1.90f), false),
+                Box<BoxCollider>(root.transform, "Frame", LayerCar, new Vector3(0, .78f, -2.0f), new Vector3(1.0f, .40f, 3.3f), false),
             };
             foreach (var b in body) b.sharedMaterial = slide;
             car.BodyColliders = body;
 
-            car.Doors = new Transform[4]; car.SeatAnchors = new Transform[4]; car.HandlesOutside = new Transform[4];
-            car.HandlesInside = new Transform[4]; car.Hubs = new GameObject[4]; car.WheelMeshes = new Transform[4]; car.Wheels = new WheelCollider[4];
-            for (int i = 0; i < 4; i++)
+            car.Doors = new Transform[Car.Seats]; car.SeatAnchors = new Transform[Car.Seats]; car.HandlesOutside = new Transform[Car.Seats]; car.HandlesInside = new Transform[Car.Seats];
+            car.Hubs = new GameObject[Car.WheelCount]; car.WheelMeshes = new Transform[Car.WheelCount]; car.Wheels = new WheelCollider[Car.WheelCount];
+            for (int i = 0; i < Car.Seats; i++)
             {
                 float side = i % 2 == 0 ? -1 : 1;
-                bool front = i < 2;
                 var door = car.Doors[i] = Find(model, "Door_" + i);
                 if (Quaternion.Angle(door.rotation, Quaternion.identity) > .1f) throw new Exception("Door not baked " + door.eulerAngles);
-                float len = front ? 1.14f : .63f;
-                Tag(Box<Interactable>(door, "DoorTrigger", LayerInteract, new Vector3(-side * .03f, .31f, -len / 2), new Vector3(.20f, 1.15f, len), true), InteractKind.Door, i, car);
+                const float len = 1.25f;
+                Tag(Box<Interactable>(door, "DoorTrigger", LayerInteract, new Vector3(side * .04f, .27f, -len / 2), new Vector3(.22f, 1.46f, len), true), InteractKind.Door, i, car);
                 car.HandlesOutside[i] = Anchor(door, "HandleOutside", Find(model, "HandleOut_" + i).position);
-                car.HandlesInside[i] = Anchor(door, "HandleInside", new Vector3(side * .70f, .90f, door.position.z - .24f));
+                car.HandlesInside[i] = Anchor(door, "HandleInside", new Vector3(side * .80f, 1.47f, door.position.z - .26f));
 
                 car.SeatAnchors[i] = Anchor(root.transform, "Seat" + i, Find(model, "Seat_" + i).position);
                 Vector3 s = car.SeatAnchors[i].localPosition;
-                Tag(Box<Interactable>(root.transform, "SeatTrigger" + i, LayerInteract, s + new Vector3(0, .18f, -.08f), new Vector3(.52f, .95f, .62f), true), InteractKind.Seat, i, car);
-                Tag(Box<Interactable>(root.transform, "Doorway" + i, LayerInteract, new Vector3(side * .80f, 1.02f, door.position.z - len / 2 - .12f), new Vector3(.22f, 1.25f, len + .24f), true), InteractKind.Doorway, i, car);
-
+                Tag(Box<Interactable>(root.transform, "SeatTrigger" + i, LayerInteract, s + new Vector3(0, .18f, -.08f), new Vector3(.58f, .95f, .62f), true), InteractKind.Seat, i, car);
+                Tag(Box<Interactable>(root.transform, "Doorway" + i, LayerInteract, new Vector3(side * .88f, 1.57f, door.position.z - len / 2 - .12f), new Vector3(.22f, 1.40f, len + .24f), true), InteractKind.Doorway, i, car);
+            }
+            for (int i = 0; i < Car.WheelCount; i++)
+            {
+                float side = i % 2 == 0 ? -1 : 1;
                 var wm = car.WheelMeshes[i] = Find(model, "Wheel_" + i);
                 car.Hubs[i] = Find(model, "Hub_" + i).gameObject;
                 car.Hubs[i].SetActive(false);
-                var at = Spot(root.transform, InteractKind.Wheel, new Vector3(side * .80f, .34f, wm.position.z), .36f);
+                var at = Spot(root.transform, InteractKind.Wheel, new Vector3(side * .95f, .44f, wm.position.z), .46f);
                 (at.Index, at.Car) = (i, car);
                 var wg = new GameObject("WheelCollider" + i) { layer = LayerCar };
                 wg.transform.SetParent(root.transform, false);
-                wg.transform.localPosition = wm.position + Vector3.up * .10f;
+                wg.transform.localPosition = wm.position + Vector3.up * .11f;
                 var w = car.Wheels[i] = wg.AddComponent<WheelCollider>();
-                w.radius = .34f;
-                w.mass = 24;
-                w.suspensionDistance = .20f;
-                w.forceAppPointDistance = .12f;
-                w.wheelDampingRate = .4f;
-                w.suspensionSpring = new JointSpring { spring = 34000, damper = 3600, targetPosition = .5f };
+                w.radius = .44f;
+                w.mass = 55;
+                w.suspensionDistance = .22f;
+                w.forceAppPointDistance = .22f;
+                w.wheelDampingRate = .8f;
+                w.suspensionSpring = new JointSpring { spring = 66000, damper = 7600, targetPosition = .5f };
                 var f = w.forwardFriction;
                 f.stiffness = 1.7f;
                 w.forwardFriction = f;
@@ -523,13 +528,18 @@ namespace Yol.EditorTools
             car.PedalBrake = Find(model, "PedalBrake");
             car.FuelCap = Find(model, "FuelCap");
             car.Key = Find(model, "Key");
-            Spot(root.transform, InteractKind.FuelCap, car.FuelCap.position, .16f).Car = car;
-            Spot(root.transform, InteractKind.Hood, new Vector3(0, .95f, 1.65f), .55f).Car = car;
+            Spot(root.transform, InteractKind.FuelCap, car.FuelCap.position, .20f).Car = car;
+            Spot(root.transform, InteractKind.Hood, new Vector3(0, 1.30f, 2.55f), .78f).Car = car;
 
-            car.Tailgate = Find(model, "Tailgate");
-            car.TailgateHandle = Anchor(car.Tailgate, "Handle", Find(model, "TailgateHandle").position);
-            Tag(Box<Interactable>(car.Tailgate, "TailgateTrigger", LayerInteract, new Vector3(0, -.52f, -.12f), new Vector3(1.30f, 1.05f, .26f), true), InteractKind.Tailgate, 0, car);
-            Tag(Box<Interactable>(root.transform, "TrunkTrigger", LayerInteract, new Vector3(0, .95f, -1.60f), new Vector3(1.36f, .80f, .86f), true), InteractKind.Trunk, 0, car);
+            car.Hatch = Find(model, "Hatch");
+            car.HatchHandle = Anchor(car.Hatch, "Handle", Find(model, "HatchHandle").position);
+            Tag(Box<Interactable>(car.Hatch, "HatchTrigger", LayerInteract, new Vector3(0, .30f, 0), new Vector3(.14f, .62f, 1.30f), true), InteractKind.Hatch, 0, car);
+            Tag(Box<Interactable>(root.transform, "TrunkTrigger", LayerInteract, new Vector3(.77f, .71f, -.65f), new Vector3(.62f, .58f, 1.24f), true), InteractKind.Trunk, 0, car);
+            Tag(Box<Interactable>(root.transform, "SpareTrigger", LayerInteract, new Vector3(0, 1.28f, .19f), new Vector3(2.10f, .95f, .30f), true), InteractKind.Trunk, 1, car);
+            car.Gate = Find(model, "Gate");
+            car.GateHandle = Anchor(car.Gate, "Handle", Find(model, "GateHandle").position);
+            Tag(Box<Interactable>(car.Gate, "GateTrigger", LayerInteract, new Vector3(0, .33f, 0), new Vector3(2.0f, .68f, .16f), true), InteractKind.Gate, 0, car);
+            Tag(Box<Interactable>(root.transform, "BedTrigger", LayerInteract, new Vector3(0, 1.90f, CarCargo.Back), new Vector3(2.1f, 1.6f, .5f), true), InteractKind.Bed, 0, car);
             var slots = new List<Transform>();
             void Slot(float x, float y, float z, Quaternion turn)
             {
@@ -537,20 +547,24 @@ namespace Yol.EditorTools
                 a.rotation = turn;
                 slots.Add(a);
             }
-            // two wheels lying down, two jerrycans, three small things on each shelf
-            for (int i = 0; i < 2; i++) Slot(-.155f, .688f + i * .215f, -1.22f, Quaternion.Euler(-90, 0, 0));
-            foreach (float z in new[] { -1.36f, -1.77f }) Slot(.34f, .578f, z, Quaternion.Euler(0, 180, 0));
-            foreach (float side in new[] { -1f, 1f })
-                foreach (float z in new[] { -1.83f, -1.55f, -1.27f }) Slot(side * .62f, .837f, z, Quaternion.Euler(0, -90 * side, 0));
+            // two spare wheels behind the cab, two jerrycans, three small things on the locker's floor and three on its shelf
+            foreach (float x in new[] { .48f, -.48f }) Slot(x, .845f, .185f, Quaternion.identity);
+            foreach (float z in new[] { -.16f, -.40f }) Slot(.76f, .425f, z, Quaternion.identity);
+            foreach (float y in new[] { .425f, .725f })
+                foreach (float z in new[] { -.68f, -.91f, -1.14f }) Slot(.84f, y, z, Quaternion.Euler(0, 90, 0));
             car.TrunkSlots = slots.ToArray();
             Effects(root);
+
+            var cargo = root.AddComponent<CarCargo>();
+            (cargo.Thud, cargo.Crack, cargo.Ratchet) = (Clip("Thud"), Clip("Crack"), Clip("Ratchet"));
+            root.AddComponent<Trade>().Cash = Clip("Cash");
             return Save(root, "Car");
         }
 
         static void Effects(GameObject root)
         {
             var fx = root.AddComponent<CarEffects>();
-            var engine = Anchor(root.transform, "EngineSound", new Vector3(0, .7f, 1.4f));
+            var engine = Anchor(root.transform, "EngineSound", new Vector3(0, 1.1f, 2.5f));
             fx.EngineLoops = CarSounds.Where(s => s.rpm > 0).Select(s => Loop(engine, s.name)).ToArray();
             fx.LoopRpm = CarSounds.Where(s => s.rpm > 0).Select(s => s.rpm).ToArray();
             fx.Starter = Loop(engine, "Starter");
@@ -560,8 +574,8 @@ namespace Yol.EditorTools
             var tyres = Anchor(root.transform, "RollSound", new Vector3(0, .2f, 0));
             fx.Roll = Loop(tyres, "Roll");
             fx.RollTone = tyres.gameObject.AddComponent<AudioLowPassFilter>();
-            fx.Skid = Loop(Anchor(root.transform, "SkidSound", new Vector3(0, .2f, -1.2f)), "Skid");
-            fx.Hits = Speaker(Anchor(root.transform, "HitSound", new Vector3(0, .5f, .4f)));
+            fx.Skid = Loop(Anchor(root.transform, "SkidSound", new Vector3(0, .2f, -1.9f)), "Skid");
+            fx.Hits = Speaker(Anchor(root.transform, "HitSound", new Vector3(0, .9f, 0)));
             (fx.BumpClip, fx.CrashClip, fx.SplashClip) = (Clip("Bump"), Clip("Crash"), Clip("Splash"));
             root.AddComponent<CarCrash>();
 
@@ -574,7 +588,7 @@ namespace Yol.EditorTools
             Grow(ps);
             var harm = root.AddComponent<CarDamage>();
             harm.BurstClip = Clip("Burst");
-            harm.Panels = new[] { "Body", "BodyGlass", "Tailgate", "TailgateGlass" }.Select(n => Find(root, n).GetComponent<MeshFilter>()).ToArray();
+            harm.Panels = new[] { "Body", "BodyGlass", "Bed", "Gate" }.Select(n => Find(root, n).GetComponent<MeshFilter>()).ToArray();
             harm.Smoke = Particles(root.transform, "Smoke", 80);
             var rise = harm.Smoke.main;
             rise.gravityModifier = -.05f;
@@ -665,6 +679,7 @@ namespace Yol.EditorTools
             Network(root);
             var p = root.AddComponent<Player>();
             root.AddComponent<Inventory>();
+            root.AddComponent<BedRider>();
             var needs = root.AddComponent<Needs>();
             needs.Stink = Stink(root.transform);
             p.Capsule = cap;
@@ -747,6 +762,19 @@ namespace Yol.EditorTools
                 b.enabled = false;
                 it.Solids[i] = b;
             }
+            GameObject Part(string name)
+            {
+                var from = Find(source, name);
+                var m = new GameObject(name) { layer = LayerItem };
+                m.transform.SetParent(root.transform, false);
+                m.AddComponent<MeshFilter>().sharedMesh = from.GetComponent<MeshFilter>().sharedMesh;
+                m.AddComponent<MeshRenderer>().sharedMaterials = from.GetComponent<MeshRenderer>().sharedMaterials;
+                m.SetActive(false);
+                return m;
+            }
+            var goods = kinds.Skip((int)ItemKind.Melons).ToArray();
+            it.Broken = goods.Select(k => Part(k + "Bad")).ToArray();
+            it.Straps = goods.Select(k => Part(k + "Strap")).ToArray();
             var raised = Find(source, "JackUp");
             it.RaisedJack = new GameObject("JackUp") { layer = LayerItem };
             it.RaisedJack.transform.SetParent(root.transform, false);
@@ -766,27 +794,55 @@ namespace Yol.EditorTools
             var station = root.AddComponent<Station>();
             station.ItemPrefab = itemPrefab.GetComponent<Item>();
             var stock = new List<Station.Goods>();
-            foreach (Transform c in Model("Station").transform)
+            station.Depots = new Interactable[Trade.Places.Length];
+            Furnish(station, stock, "Station", root.transform);
+            station.Stock = stock.ToArray();
+            return station;
+        }
+
+        /// The village, on its own lot, with goods and a depot for the same shopkeeper.
+        static void BuildVillage(Spawn at, Station station)
+        {
+            var root = new GameObject("Village");
+            root.transform.SetPositionAndRotation(new Vector3(at.x, at.y, at.z), Quaternion.Euler(0, at.yaw, 0));
+            var stock = new List<Station.Goods>(station.Stock);
+            Furnish(station, stock, "Village", root.transform);
+            station.Stock = stock.ToArray();
+        }
+
+        /// Puts up a place's model with everything its anchors stand for.
+        static void Furnish(Station station, List<Station.Goods> stock, string place, Transform root)
+        {
+            byte own = (byte)(place == "Village" ? 0 : 1);
+            foreach (Transform c in Model(place).transform)
             {
                 if (c.TryGetComponent(out MeshFilter filter))
                 {
                     var g = new GameObject(c.name) { isStatic = true };
-                    g.transform.SetParent(root.transform, false);
+                    g.transform.SetParent(root, false);
                     g.AddComponent<MeshFilter>().sharedMesh = filter.sharedMesh;
                     g.AddComponent<MeshRenderer>().sharedMaterials = c.GetComponent<MeshRenderer>().sharedMaterials;
-                    if (c.name == "Station") g.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
+                    if (c.name == place) g.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
                     continue;
                 }
                 var a = new GameObject(c.name).transform;
-                a.SetParent(root.transform, false);
+                a.SetParent(root, false);
                 a.localPosition = c.localPosition;
                 var part = c.name.Split('_');
-                if (part[0] == "Goods") stock.Add(new Station.Goods { Kind = Enum.Parse<ItemKind>(part[1]), At = a });
+                if (part[0] == "Goods")
+                {
+                    var kind = Enum.Parse<ItemKind>(part[1]);
+                    stock.Add(new Station.Goods { Kind = kind, At = a, Depot = ItemInfo.Of(kind).Goods ? own : (byte)255 });
+                }
+                else if (part[0] == "Depot")
+                {
+                    var spot = Spot(a, InteractKind.Depot, Vector3.zero, .75f);
+                    spot.Index = int.Parse(part[1]);
+                    station.Depots[spot.Index] = spot;
+                }
                 else if (part[0] == "Rest") station.Rest = a;
                 else Spot(a, Enum.Parse<InteractKind>(part[0]), Vector3.zero, part[0] == "Tap" ? .38f : .45f);
             }
-            station.Stock = stock.ToArray();
-            return station;
         }
 
         // --- scene ------------------------------------------------------------------------------------------------
@@ -855,7 +911,8 @@ namespace Yol.EditorTools
             road.Puddles = world.puddles;
 
             var station = BuildStation(world.station, itemPrefab);
-            road.Yard = station.transform;
+            BuildVillage(world.village, station);
+            road.Yards = new[] { station.transform, GameObject.Find("Village").transform };
 
             var sp = world.spawn;
             var car = (GameObject)PrefabUtility.InstantiatePrefab(carPrefab);
@@ -867,7 +924,7 @@ namespace Yol.EditorTools
             for (int i = 0; i < 4; i++)
             {
                 float side = i % 2 == 0 ? -1 : 1;
-                Vector3 p = car.transform.TransformPoint(new Vector3(side * 3.1f, 0, i < 2 ? 1.3f : -1.9f));
+                Vector3 p = car.transform.TransformPoint(new Vector3(side * 2.6f, 0, i < 2 ? 1.6f : -2.4f));
                 if (!Physics.Raycast(p + Vector3.up * 10, Vector3.down, out var hit, 30, 1)) throw new Exception("No ground under spawn " + i);
                 points[i] = Anchor(spawns, "Spawn" + i, hit.point + Vector3.up * .05f);
                 points[i].rotation = car.transform.rotation * Quaternion.Euler(0, side < 0 ? 90 : -90, 0);
@@ -878,7 +935,7 @@ namespace Yol.EditorTools
             var first = new[] { ItemKind.Bag, ItemKind.Canteen, ItemKind.Canteen, ItemKind.Apple, ItemKind.Apple, ItemKind.Sandwich, ItemKind.FirstAid, ItemKind.Paper };
             for (int i = 0; i < first.Length; i++)
             {
-                Vector3 p = car.transform.TransformPoint(new Vector3(-.9f + (i % 4) * .6f, 0, -3.3f - i / 4 * .55f));
+                Vector3 p = car.transform.TransformPoint(new Vector3(-.9f + (i % 4) * .6f, 0, -6.3f - i / 4 * .55f));
                 if (!Physics.Raycast(p + Vector3.up * 10, Vector3.down, out var hit, 30, 1)) throw new Exception("No ground under starting item " + i);
                 var a = Anchor(start, first[i].ToString(), hit.point);
                 a.rotation = Quaternion.FromToRotation(Vector3.up, hit.normal) * car.transform.rotation * Quaternion.Euler(0, 180, 0);
@@ -890,7 +947,7 @@ namespace Yol.EditorTools
             cam.fieldOfView = ViewAngle;
             cam.nearClipPlane = .04f;
             cam.farClipPlane = 700;
-            cam.transform.position = car.transform.TransformPoint(new Vector3(4, 2, 5));
+            cam.transform.position = car.transform.TransformPoint(new Vector3(6, 2.5f, 8));
             var cd = cam.GetUniversalAdditionalCameraData();
             cd.renderPostProcessing = true;
 

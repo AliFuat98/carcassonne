@@ -72,7 +72,7 @@ namespace Yol
             response.CreatePlayerObject = response.Approved;
             if (!response.Approved)
             {
-                response.Reason = "Araba dolu: oyunda zaten 4 kişi var.";
+                response.Reason = "Kamyon dolu: oyunda zaten 4 kişi var.";
                 return;
             }
             int slot = Enumerable.Range(0, MaxPlayers).First(i => !slots.ContainsValue(i));
@@ -163,7 +163,7 @@ namespace Yol
         {
             var nm = NetworkManager.Singleton;
             if (nm.IsServer || leaving) return;
-            LastMessage = !string.IsNullOrEmpty(nm.DisconnectReason) && nm.DisconnectReason.StartsWith("Araba") ? nm.DisconnectReason
+            LastMessage = !string.IsNullOrEmpty(nm.DisconnectReason) && nm.DisconnectReason.StartsWith("Kamyon") ? nm.DisconnectReason
                 : Connecting && !Playing && OnSteam ? "Bağlanılamadı. Oyunu kuran kişi çıkmış olabilir."
                 : Connecting && !Playing ? "Bağlanılamadı. IP adresini kontrol et ve oyunu kuran kişinin açık olduğundan emin ol."
                 : "Bağlantı koptu.";
@@ -206,8 +206,8 @@ namespace Yol
             if (Playing) return;
             // title backdrop: slow orbit around the parked car
             float a = Time.unscaledTime * 4 + 200;
-            Vector3 focus = TitleFocus.position + Vector3.up * .9f;
-            Vector3 p = focus + Quaternion.Euler(0, a, 0) * new Vector3(0, 1.25f, -6.6f);
+            Vector3 focus = TitleFocus.position + Vector3.up * 1.4f;
+            Vector3 p = focus + Quaternion.Euler(0, a, 0) * new Vector3(0, 1.5f, -9.6f);
             Quaternion r = Quaternion.LookRotation(focus - p) * Quaternion.Euler(0, -14, 0);
             Camera.transform.SetPositionAndRotation(p, r);
         }
