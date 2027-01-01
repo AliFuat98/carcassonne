@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace Yol
 {
-    /// Puts goods on the station's shelves, in both depots and beside the truck, and refills the shelves later. Server only.
+    /// Puts goods on the shelves of every place and beside the truck, and refills the shelves later. Server only.
     public class Station : MonoBehaviour
     {
         [Serializable]
@@ -15,8 +15,8 @@ namespace Yol
             public Transform At;
             /// Starting equipment: not replaced when taken.
             public bool Once;
-            /// Goods to trade: the depot they belong to, else 255.
-            public byte Depot = 255;
+            /// The place that sells it, see Trade.Places. 255 for what is there for free.
+            public byte Depot = Deed.Nobody;
             [NonSerialized] public Item Item;
             [NonSerialized] public float Empty;
         }
@@ -32,8 +32,12 @@ namespace Yol
         public float RestockSeconds = 90, GoodsSeconds = 45;
         /// Where goods are handed in, in the order of Trade.Places.
         public Interactable[] Depots;
+        /// Notices on the boards, and where the freight from them waits: Freight.PerPlace and SpotsPerPlace for each place.
+        public Interactable[] Jobs;
+        public Transform[] LoadSpots;
 
-        bool opened;
+        /// Everything is out, also what a saved journey brought along.
+        public bool Opened { get; private set; }
 
         void Awake() => Instance = this;
 
@@ -43,13 +47,17 @@ namespace Yol
         {
             var nm = NetworkManager.Singleton;
             if (!nm || !nm.IsServer || GameSession.Cars.Length == 0 || !GameSession.Cars[0].IsSpawned) return;
-            if (!opened)
+            if (!Opened)
             {
-                opened = true;
-                foreach (var g in Stock) Put(g);
+                Opened = true;
+                bool old = SaveGame.ServerRestore();
+                foreach (var g in Stock)
+                    if (!g.Once || !old) Put(g);
                 var car = GameSession.Cars[0];
-                foreach (var (kind, slot) in Luggage)
-                    Item.ServerSpawn(ItemPrefab, kind, car.TrunkSlots[slot].position, car.TrunkSlots[slot].rotation).ServerPut(ItemWhere.OnCar, car.NetworkObjectId, slot);
+                if (!old)
+                    foreach (var (kind, slot) in Luggage)
+                        Item.ServerSpawn(ItemPrefab, kind, car.TrunkSlots[slot].position, car.TrunkSlots[slot].rotation).ServerPut(ItemWhere.OnCar, car.NetworkObjectId, slot);
+                SaveGame.Write(false); // the first time is slow, and nobody notices it now
                 return;
             }
             foreach (var g in Stock)
@@ -57,7 +65,8 @@ namespace Yol
                 if (g.Once || g.Item && g.Item.Untouched) continue;
                 g.Empty += Time.deltaTime;
                 // Things nobody uses must not pile up over a long game.
-                if (g.Empty < (g.Depot == 255 ? RestockSeconds : GoodsSeconds) || Item.All.Count(i => i.Kind == g.Kind) >= Stock.Count(s => s.Kind == g.Kind) + 6) continue;
+                bool goods = ItemInfo.Of(g.Kind).Goods;
+                if (g.Empty < (goods ? GoodsSeconds : RestockSeconds) || Item.All.Count(i => i.Kind == g.Kind) >= Stock.Count(s => s.Kind == g.Kind) + (goods ? 16 : 6)) continue;
                 Put(g);
             }
         }
@@ -65,7 +74,7 @@ namespace Yol
         void Put(Goods g)
         {
             g.Empty = 0;
-            g.Item = Item.ServerSpawn(ItemPrefab, g.Kind, g.At.position, g.At.rotation, g.Depot);
+            g.Item = Item.ServerSpawn(ItemPrefab, g.Kind, g.At.position, g.At.rotation, new Deed { Seller = g.Depot, Origin = g.Depot }, g.Kind == ItemKind.Cash ? Trade.Instance.StartMoney : null);
         }
     }
 }

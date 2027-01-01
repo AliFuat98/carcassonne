@@ -33,6 +33,8 @@ namespace Yol
             internal Vector3 At, Slow;
             internal bool Known;
             internal Quaternion Rest;
+            /// Where it is tied to the part it dangles from, in that part's space.
+            internal Vector3 Tied;
         }
 
         public Swing[] Parts;
@@ -50,6 +52,7 @@ namespace Yol
             {
                 s.Rest = Quaternion.Inverse(transform.rotation) * s.Part.rotation;
                 s.At = transform.InverseTransformPoint(s.Part.position);
+                if (s.From >= 0) s.Tied = Parts[s.From].Part.InverseTransformPoint(s.Part.position);
             }
         }
 
@@ -79,7 +82,7 @@ namespace Yol
             {
                 // The end of a string goes where the string goes, a little behind it.
                 Spring(s, Parts[s.From].Angle, dt);
-                s.Part.rotation = transform.rotation * Hang(s.Angle) * s.Rest;
+                s.Part.SetPositionAndRotation(Parts[s.From].Part.TransformPoint(s.Tied), transform.rotation * Hang(s.Angle) * s.Rest);
                 return;
             }
             Vector3 pull = CarCargo.Pull(car, s.At, ref s.Slow, ref s.Known, dt);

@@ -72,15 +72,15 @@ namespace Yol
 
         // --- owner ------------------------------------------------------------------------------------------------
 
-        /// Climbed up: begins at the back edge.
+        /// Climbed up: begins just behind the edge.
         public void Begin(Car truck, Vector3 from)
         {
             Vector3 l = truck.transform.InverseTransformPoint(from);
-            Vector2 p = truck.Cargo.KeepOut(new Vector2(Mathf.Clamp(l.x, -.7f, .7f), CarCargo.Back + .45f), Radius);
-            feet = new Vector3(Mathf.Clamp(p.x, -CarCargo.Side + Radius, CarCargo.Side - Radius), 0, Mathf.Clamp(p.y, CarCargo.Back + Radius, CarCargo.Front - Radius));
+            truck.Cargo.Foothold(new Vector2(l.x, l.z), out var p);
+            feet = new Vector3(p.x, 0, p.y);
             speed = Vector2.zero;
-            rise = 0;
-            known = false;
+            rise = over = 0;
+            known = leaving = rising = false;
             stand.Value = feet;
         }
 
@@ -113,7 +113,7 @@ namespace Yol
             Vector2 pull = new(force.x, force.z);
             float m = pull.magnitude;
             pull = m > .5f ? pull * ((m - .5f) / m) : Vector2.zero;
-            lean += pull / (info.Hold * Mathf.Max(1, Holders(Holding))) * (Slip * dt);
+            lean += pull / (info.Hold * Mathf.Max(1, Holders(Holding))) * (Slip * Skills.By(player, Skill.FirmGrip, Skills.SlipBy) * dt);
             lean *= Mathf.Exp(-.35f * dt); // they settle by themselves on a calm road
             // Mouse to the right pushes to the right of the view, away from you pushes away.
             float light = Mathf.Lerp(1.15f, .75f, Mathf.InverseLerp(15, 70, info.Weight));
@@ -150,17 +150,24 @@ namespace Yol
         public void Walk(Car truck, InputFrame f, float yaw, float dt)
         {
             if (dt <= 0) return;
+            if (over > 0) { GoOver(dt); return; }
             force = CarCargo.Pull(truck, feet + Vector3.up * CarCargo.Floor, ref slow, ref known, dt);
-            float slowed = player.Inventory.Hands ? 1 - player.Inventory.Hands.Info.Weight / 140 : 1;
-            Vector3 w = Quaternion.Euler(0, yaw, 0) * Vector3.ClampMagnitude(new Vector3(f.Move.x, 0, f.Move.y), 1) * (WalkSpeed * slowed);
+            Vector3 w = Quaternion.Euler(0, yaw, 0) * Vector3.ClampMagnitude(new Vector3(f.Move.x, 0, f.Move.y), 1) * (WalkSpeed * player.Inventory.CarrySpeed);
             var wish = new Vector2(w.x, w.z);
             // Without a hand on something you are carried along.
             Vector2 pull = new(force.x, force.z);
-            if (!Holding && !player.Down && pull.magnitude > Steady) wish += pull.normalized * ((Mathf.Min(pull.magnitude, 14) - Steady) * Stumble);
+            if (!Holding && !player.Down && pull.magnitude > Steady) wish += pull.normalized * ((Mathf.Min(pull.magnitude, 14) - Steady) * Stumble * Skills.By(player, Skill.Unshaken, Skills.StumbleBy));
             speed = Vector2.Lerp(speed, wish, 1 - Mathf.Exp(-(feet.y > 0 ? 2.5f : 9) * dt));
 
-            rise -= 11 * dt;
-            if (feet.y <= 0) rise = f.Jump && !player.Inventory.Hands ? 3.1f : 0;
+            rising &= f.JumpHold && rise > 0;
+            airborne += dt;
+            rise -= (rising && airborne > Player.Tap ? 5 : 11) * dt;
+            if (feet.y <= 0)
+            {
+                rising = f.Jump && !player.Inventory.Hands;
+                rise = rising ? 3.1f : 0;
+                airborne = 0;
+            }
             feet.y = Mathf.Max(0, feet.y + rise * dt);
 
             var p = new Vector2(feet.x, feet.z) + speed * dt;
@@ -175,14 +182,57 @@ namespace Yol
             if (feet.z < CarCargo.Back - .12f && !leaving)
             {
                 leaving = true;
-                player.StepOff(new Vector3(speed.x, 0, speed.y));
+                player.StepOff(new Vector3(speed.x, rise, speed.y));
             }
             else if (feet.z >= CarCargo.Back) leaving = false;
+            if (feet.y > .12f && !player.Inventory.Hands && !player.Down) StartOver(truck, w);
+            Share();
+        }
+
+        void Share()
+        {
             var q = new Vector3(Mathf.Round(feet.x * 100) / 100, Mathf.Round(feet.y * 100) / 100, Mathf.Round(feet.z * 100) / 100);
             if (q != stand.Value) stand.Value = q;
         }
 
-        bool leaving;
+        // Over the boards: a hand on them, up and down on the other side. 0..1 on the way, above that already falling.
+        const float OverSeconds = .5f, OverHigh = .75f, OverFar = .58f;
+        float over;
+        Vector3 overFrom, overTo;
+
+        /// Jumping against a side or the shut tailgate goes over it. wish is where the feet want to go, in the truck's space.
+        void StartOver(Car truck, Vector3 wish)
+        {
+            const float close = Radius + .03f;
+            float side = Mathf.Sign(feet.x);
+            Vector3 way = Mathf.Abs(feet.x) > CarCargo.Side - close && wish.x * side > .5f * WalkSpeed ? new Vector3(side, 0, 0)
+                : !truck.GateOpen && feet.z < CarCargo.Back + close && wish.z < -.5f * WalkSpeed ? Vector3.back : Vector3.zero;
+            if (way == Vector3.zero) return;
+            var to = new Vector3(way.x != 0 ? side * (CarCargo.Side + OverFar) : feet.x, .15f, way.z != 0 ? CarCargo.Back - OverFar : feet.z);
+            // Not into a wall or a tree beside the truck.
+            Vector3 at = truck.transform.TransformPoint(to + Vector3.up * CarCargo.Floor);
+            if (Physics.CheckCapsule(at + Vector3.up * .35f, at + Vector3.up * 1.4f, Radius, 1, QueryTriggerInteraction.Ignore)) return;
+            (over, overFrom, overTo) = (.0001f, feet, to);
+        }
+
+        void GoOver(float dt)
+        {
+            over += dt / OverSeconds;
+            float t = Mathf.Min(1, over), late = (over - t) * OverSeconds;
+            Vector3 go = (overTo - overFrom) / OverSeconds + Vector3.down * (OverHigh * Mathf.PI / OverSeconds);
+            // The seat is given up by the server; until it answers the fall goes on here.
+            feet = Vector3.Lerp(overFrom, overTo, t) + Vector3.up * (Mathf.Sin(t * Mathf.PI) * OverHigh) + go * late;
+            if (over >= 1 && !leaving)
+            {
+                leaving = true;
+                player.StepOff(go);
+            }
+            if (late > 1) Begin(player.Bed, player.Bed.transform.TransformPoint(overFrom));
+            Share();
+        }
+
+        bool leaving, rising;
+        float airborne;
 
         // --- everyone ----------------------------------------------------------------------------------------------------
 
@@ -234,10 +284,10 @@ namespace Yol
         public void StrapRpc(NetworkBehaviourReference itemRef)
         {
             if (player.Down || !player.Bed || !itemRef.TryGet(out Item it) || !Reaches(player.Bed, it)) return;
-            // A new strap needs a standing truck; pulling a loose one tight works on the road too.
-            if (it.Bed.Strap == 0 && player.Bed.Velocity.magnitude > StrapSpeed + .5f) return;
+            // A new strap needs a standing truck, or practice; pulling a loose one tight works on the road too.
+            if (it.Bed.Strap == 0 && !player.Skills.Has(Skill.TieMoving) && player.Bed.Velocity.magnitude > StrapSpeed + .5f) return;
             if (it.Bed.Strap > 95) player.Bed.Cargo.ServerUnstrap(it);
-            else player.Bed.Cargo.ServerStrap(it);
+            else player.Bed.Cargo.ServerStrap(it, player);
         }
 
         public const float StrapSpeed = 1;

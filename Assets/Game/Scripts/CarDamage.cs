@@ -55,6 +55,8 @@ namespace Yol
         public float Engine => engine.Value;
         public float Pull => pull.Value;
         public Vector2 Dents => dents.Value;
+        /// All four, for saving; see Tyre and Mounted.
+        public Vector4 Tyres => tyres.Value;
         public float Tyre(int i) => Mathf.Max(0, tyres.Value[i]);
         public bool Mounted(int i) => tyres.Value[i] >= 0;
         public bool Flat(int i) => Mounted(i) && tyres.Value[i] <= 0;
@@ -95,7 +97,7 @@ namespace Yol
         /// A crash that cost this much speed, at a point in the car's space.
         public void ServerHit(float lost, Vector3 at)
         {
-            float bad = Mathf.InverseLerp(Hit.x, Hit.y, lost);
+            float bad = Mathf.InverseLerp(Hit.x, Hit.y, lost) * Skills.By(car.Driver, Skill.SteadyHands, Skills.HitLoss);
             if (bad <= 0) return;
             if (at.z > 1.8f)
             {
@@ -118,6 +120,7 @@ namespace Yol
         void ServerWear(int i, float loss)
         {
             if (!Mounted(i) || Flat(i)) return;
+            if (car.Aboard(Skill.ToughTyres)) loss *= Skills.TyreWear;
             var t = tyres.Value;
             t[i] = Mathf.Max(0, t[i] - loss);
             tyres.Value = t;
@@ -146,6 +149,8 @@ namespace Yol
             t[i] = Mathf.Clamp01(health);
             tyres.Value = t;
         }
+
+        public void ServerRestore(float newEngine, float newPull, Vector2 newDents, Vector4 newTyres) => (engine.Value, pull.Value, dents.Value, tyres.Value) = (newEngine, newPull, newDents, newTyres);
 
         public void ServerRepair()
         {

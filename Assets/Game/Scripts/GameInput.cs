@@ -12,6 +12,8 @@ namespace Yol
         public bool Interact, Jump, Sprint, Handbrake, Recover, Engine;
         /// Hold: E is down. Use: left mouse button. Slot: 1-6, or 0 for no change. Scroll: -1 or 1.
         public bool Hold, Use, Drop, DropBag;
+        /// The jump key is still down: jumps higher.
+        public bool JumpHold;
         public int Slot, Scroll;
     }
 
@@ -46,7 +48,7 @@ namespace Yol
                                      Axis(k.wKey, k.upArrowKey) - Axis(k.sKey, k.downArrowKey));
                 f.Interact = k.eKey.wasPressedThisFrame;
                 f.Jump = k.spaceKey.wasPressedThisFrame;
-                f.Handbrake = k.spaceKey.isPressed;
+                f.Handbrake = f.JumpHold = k.spaceKey.isPressed;
                 f.Sprint = k.leftShiftKey.isPressed;
                 f.Recover = k.rKey.wasPressedThisFrame;
                 f.Engine = k.fKey.wasPressedThisFrame;
@@ -89,6 +91,7 @@ namespace Yol
             f.Use |= g.buttonEast.wasPressedThisFrame;
             f.Jump |= g.buttonSouth.wasPressedThisFrame;
             f.Handbrake |= g.buttonSouth.isPressed;
+            f.JumpHold |= g.buttonSouth.isPressed;
             f.Engine |= g.buttonNorth.wasPressedThisFrame;
             f.Recover |= g.dpad.up.wasPressedThisFrame;
             f.Drop |= g.dpad.down.wasPressedThisFrame;
@@ -115,6 +118,9 @@ namespace Yol
 
         public static bool MenuPressed => Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame
             || Gamepad.current != null && Gamepad.current.startButton.wasPressedThisFrame;
+        /// The page with the skills.
+        public static bool BookPressed => Keyboard.current != null && Keyboard.current.tabKey.wasPressedThisFrame
+            || Gamepad.current != null && Gamepad.current.selectButton.wasPressedThisFrame;
         public static bool BackPressed => Gamepad.current != null && Gamepad.current.buttonEast.wasPressedThisFrame;
 
         /// What to press, in the words of the device in use. pad is the name on an Xbox controller.

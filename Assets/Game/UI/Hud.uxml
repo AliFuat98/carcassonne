@@ -11,14 +11,8 @@
                 </ui:VisualElement>
             </ui:VisualElement>
             <ui:VisualElement name="balance" class="balance hidden" picking-mode="Ignore"><ui:VisualElement class="balance__middle" /><ui:VisualElement name="ball" class="balance__ball" /></ui:VisualElement>
-            <ui:Label name="count" class="count" />
-            <ui:Label name="money" class="money" />
             <ui:VisualElement name="needs" class="needs" picking-mode="Ignore">
-                <ui:VisualElement class="need"><ui:Label text="Tokluk" class="need__name" /><ui:VisualElement class="need__bar"><ui:VisualElement name="food" class="need__fill need__fill--food" /></ui:VisualElement></ui:VisualElement>
-                <ui:VisualElement class="need"><ui:Label text="Su" class="need__name" /><ui:VisualElement class="need__bar"><ui:VisualElement name="water" class="need__fill need__fill--water" /></ui:VisualElement></ui:VisualElement>
-                <ui:VisualElement class="need"><ui:Label text="Tuvalet" class="need__name" /><ui:VisualElement class="need__bar"><ui:VisualElement name="bladder" class="need__fill need__fill--bladder" /></ui:VisualElement></ui:VisualElement>
             </ui:VisualElement>
-            <ui:Label name="hints" class="hints" />
             <ui:VisualElement name="bag" class="bag" picking-mode="Ignore">
                 <ui:Label name="held" class="bag__held" />
                 <ui:VisualElement name="slots" class="bag__slots" picking-mode="Ignore" />
@@ -34,6 +28,8 @@
             <ui:VisualElement class="title__panel">
                 <ui:Label text="Yola Çık" class="title__name" />
                 <ui:Label text="Dört arkadaş, bir kamyon, bir kasa yük." class="title__sub" />
+                <ui:Button name="carryOn" text="Yolculuğa devam et" class="button button--primary hidden" />
+                <ui:Label name="saved" class="title__saved hidden" />
                 <ui:Button name="host" text="Oyun kur" class="button button--primary" />
                 <ui:VisualElement name="steamMenu">
                     <ui:Label text="Arkadaşlarının oyunları" class="label" />
@@ -54,10 +50,24 @@
                 </ui:VisualElement>
             </ui:VisualElement>
         </ui:VisualElement>
+        <ui:VisualElement name="book" class="screen map hidden">
+            <ui:VisualElement name="bookSheet" class="map__sheet">
+                <ui:Label text="Ustalık haritası" class="map__name" />
+                <ui:Button name="bookClose" text="Kapat" class="button map__close" />
+                <ui:VisualElement name="bookCard" class="card" picking-mode="Ignore">
+                    <ui:VisualElement name="bookStrip" class="card__strip" picking-mode="Ignore" />
+                    <ui:Label name="bookName" class="card__name" picking-mode="Ignore" />
+                    <ui:Label name="bookText" class="card__text" picking-mode="Ignore" />
+                    <ui:Label name="bookState" class="card__state" picking-mode="Ignore" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+        </ui:VisualElement>
         <ui:VisualElement name="pause" class="screen pause hidden">
+            <ui:Label name="keys" class="pause__keys" picking-mode="Ignore" />
             <ui:VisualElement class="pause__panel">
                 <ui:Label text="Mola" class="pause__name" />
                 <ui:Label name="lan" class="pause__lan" />
+                <ui:Label name="jobs" class="pause__jobs" />
                 <ui:ScrollView name="friends" class="list list--friends" />
                 <ui:VisualElement class="option">
                     <ui:Label text="Ses" class="option__name" />
@@ -75,6 +85,8 @@
                     <ui:Label name="motionValue" class="option__value" />
                 </ui:VisualElement>
                 <ui:Button name="resume" text="Devam et" class="button button--primary" />
+                <ui:VisualElement class="pause__gap" />
+                <ui:Button name="skills" text="Ustalıklar" class="button" />
                 <ui:VisualElement class="pause__gap" />
                 <ui:Button name="leave" text="Oyundan ayrıl" class="button" />
             </ui:VisualElement>

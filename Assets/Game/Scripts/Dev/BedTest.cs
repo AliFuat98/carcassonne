@@ -33,19 +33,24 @@ namespace Yol
         /// The test drives while its player stands on the bed. Runs until chauffeur is 0.
         float chauffeur;
 
-        IEnumerator Chauffeur()
+        /// which: number of the road, 0 is the main one.
+        IEnumerator Chauffeur(int which = 0)
         {
-            var road = RoadPath.Instance;
-            int n = road.Points.Length, start = road.Nearest(Car.transform.position);
-            int dir = Vector3.Dot(road.Points[(start + 1) % n] - road.Points[start], Car.transform.forward) > 0 ? 1 : -1;
+            var road = RoadPath.Instance.Roads[which];
+            int n = road.points.Length;
+            int Nearest(Vector3 p) => Enumerable.Range(0, n).OrderBy(i => (road.points[i] - p).sqrMagnitude).First();
+            // where the road ends it goes on aiming at the last point
+            int Step(int i, int by) => road.closed ? (i + by + n) % n : Mathf.Clamp(i + by, 0, n - 1);
+            int start = Nearest(Car.transform.position);
+            int dir = Vector3.Dot(road.points[Step(start, 1)] - road.points[Step(start, -1)], Car.transform.forward) > 0 ? 1 : -1;
             Car.DevDriven = true;
             Car.Drive(Vector2.zero, false);
             yield return new WaitForFixedUpdate();
             yield return null;
             while (chauffeur > 0)
             {
-                int i = road.Nearest(Car.transform.position);
-                Vector3 t = Car.transform.InverseTransformPoint(road.Points[(i + dir * (Car.ForwardSpeed > 15 ? 3 : 2) + n) % n]);
+                int i = Nearest(Car.transform.position);
+                Vector3 t = Car.transform.InverseTransformPoint(road.points[Step(i, dir * (Car.ForwardSpeed > 15 ? 3 : 2))]);
                 Car.Drive(new Vector2(Mathf.Clamp(Mathf.Atan2(t.x, t.z) * 2.4f, -1, 1), Mathf.Clamp((chauffeur - Car.ForwardSpeed) * .5f, -1, 1)), false);
                 yield return null;
             }
@@ -175,6 +180,7 @@ namespace Yol
             yield return Shot("b_gate");
             Me.LookAt(Me.transform.position + Vector3.up);
             var carried = new System.Collections.Generic.List<Item>();
+            Trade.Instance.DevMoney(500);
             foreach (var kind in new[] { ItemKind.Melons, ItemKind.Eggs, ItemKind.Melons })
             {
                 var it = Nearest(kind);
@@ -182,7 +188,7 @@ namespace Yol
                 if (!it) continue;
                 Vector3 away = Vector3.ProjectOnPlane(Car.transform.position - it.transform.position, Vector3.up).normalized;
                 yield return Go(it.transform.position + away * 1.1f);
-                yield return Use(() => it.Trigger.bounds.center, it.Info.Take);
+                yield return Use(() => it.Trigger.bounds.center, $"{it.Info.Take}, {Trade.Instance.PriceOf(it)} lira");
                 yield return Until(() => Me.Inventory.Hands == it, 1, "carrying " + kind);
                 yield return new WaitForSeconds(.6f);
                 if (carried.Count < 2)
@@ -293,19 +299,19 @@ namespace Yol
             yield return Go(melons.transform.position + Vector3.right * 1.1f);
             yield return Use(() => melons.Trigger.bounds.center, melons.Info.Take);
             yield return Until(() => Me.Inventory.Hands == melons, 1, "picked up from the road");
-            int money = Trade.Instance.Money;
+            int money = Me.Inventory.Money;
             var home = Station.Instance.Depots[0].transform;
             yield return Go(home.position + (Car.transform.position - home.position).normalized * .2f + home.forward * 1.3f);
-            yield return Look(() => home.position, "Bu mal buranın, Benzinlik alır", false);
+            yield return Look(() => home.position, $"Geri ver: {melons.Name}, %{melons.Amount * 100:0} sağlam, {Trade.Instance.Offer(melons, 0)} lira", true);
             yield return Shot("b_depot_home");
             var there = Station.Instance.Depots[1].transform;
             yield return Go(there.position + there.forward * 1.3f);
-            int pay = melons.Info.Worth(melons.Amount);
-            yield return Look(() => there.position, $"Teslim et: {melons.Name}, %{melons.Amount * 100:0} sağlam, {pay} lira", true);
+            int pay = Trade.Instance.Offer(melons, 1);
+            yield return Look(() => there.position, $"Sat: {melons.Name}, %{melons.Amount * 100:0} sağlam, {pay} lira", true);
             yield return Shot("b_depot");
             yield return From("b_depot_out", there.position + there.forward * 5 + there.right * 2 + Vector3.up * 1.4f, there.position);
             next.Interact = true;
-            yield return Until(() => Trade.Instance.Money == money + pay && !Me.Inventory.Hands, 2, $"paid {pay} lira");
+            yield return Until(() => Me.Inventory.Money == money + pay && !Me.Inventory.Hands, 2, $"paid {pay} lira");
             yield return Shot("b_paid");
         }
 
@@ -444,6 +450,9 @@ namespace Yol
             float top = 0, rests = 99, forward = 0, back = 0, apart = 0, wheelHand = 0, dials = 0;
             var decor = Car.GetComponent<CabDecor>();
             var swung = new float[decor.Parts.Length];
+            Transform beads = decor.Parts[0].Part, tassel = decor.Parts[1].Part;
+            Vector3 tied = beads.InverseTransformPoint(tassel.position);
+            float loose = 0;
             bool was = false;
             StartCoroutine(Lap(15, 17, (_, _) => { }));
             var times = new System.Collections.Generic.List<float>();
@@ -452,6 +461,7 @@ namespace Yol
                 yield return new WaitForEndOfFrame();
                 if (Car.Gear != gear) { gear = Car.Gear; shifts++; times.Add(Time.time); }
                 dials = Mathf.Max(dials, DialsOff());
+                loose = Mathf.Max(loose, (beads.TransformPoint(tied) - tassel.position).magnitude);
                 if (times.Count > 0 && Time.time - times[^1] > 1.2f) { Shake(0, Car.Rpm); Shake(1, Car.DialRevs); }
                 else shakes[0].n = shakes[1].n = 0;
                 for (int i = 0; i < swung.Length; i++) swung[i] = Mathf.Max(swung[i], decor.Parts[i].Angle.magnitude);
@@ -479,6 +489,7 @@ namespace Yol
             Check(apart < .03f && wheelHand < .012f, $"right hand on the knob (off by {apart * 100:0.0} cm), left one on the rim ({wheelHand * 100:0.0} cm)");
             Check(Car.ShiftHand < .01f || times.Count > 0 && Time.time - times[^1] < 1, "right hand is back on the wheel");
             Check(swung.Min() > .8f, $"decor swings on the way ({string.Join(", ", decor.Parts.Select((p, i) => $"{p.Part.name} {swung[i]:0}°"))})");
+            Check(loose < .002f, $"the tassel stays on the end of the beads (off by {loose * 1000:0.0} mm)");
             Check(dials < 2.5f, $"needles show speed, revs and fuel (off by {dials:0.0} degrees at most)");
 
             // one long braking from top gear: the box goes down through the gears, the hand goes over once

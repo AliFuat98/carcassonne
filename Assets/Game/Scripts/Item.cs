@@ -37,7 +37,27 @@ namespace Yol
             && Position == o.Position && Velocity == o.Velocity && Rotation == o.Rotation;
     }
 
+    /// Whose it is. Small things only ever have a seller.
+    [Serializable]
+    public struct Deed : INetworkSerializeByMemcpy, IEquatable<Deed>
+    {
+        public const byte Nobody = 255;
+        /// The place on whose shelf it still lies, or Nobody.
+        public byte Seller;
+        /// The place goods come from.
+        public byte Origin;
+        /// Freight: the job it belongs to, else 0.
+        public byte Job;
+        /// What the crew gave for it, lira.
+        public ushort Paid;
+
+        public static Deed None => new() { Seller = Nobody, Origin = Nobody };
+
+        public bool Equals(Deed o) => Seller == o.Seller && Origin == o.Origin && Job == o.Job && Paid == o.Paid;
+    }
+
     /// Where goods stand on the truck's bed, in the truck's own space. Small enough to send at every step.
+    [Serializable]
     public struct BedPose : INetworkSerializeByMemcpy, IEquatable<BedPose>
     {
         public short X, Z;              // millimetres
@@ -97,6 +117,8 @@ namespace Yol
         public GameObject[] Models;
         /// The first of the goods is ItemKind.Melons. How each looks when it is worth little, and tied down.
         public GameObject[] Broken, Straps;
+        /// The label on freight, for each of the goods.
+        public GameObject[] Tags;
         /// Straps over the shoulders of whoever carries the fridge.
         public GameObject Sling;
         public Collider[] Solids;
@@ -105,6 +127,9 @@ namespace Yol
         /// The jack while it holds up a car, and how tall that model is.
         public GameObject RaisedJack;
         const float RaisedHeight = .46f;
+        /// The number of lira, on the band around the notes.
+        public TextMesh Sum;
+        const float WadHeight = .022f, SumReadable = 7;
 
         const float MaxFall = 8;
 
@@ -112,12 +137,12 @@ namespace Yol
         readonly NetworkVariable<float> amount = new();
         readonly NetworkVariable<ItemPlace> place = new();
         readonly NetworkVariable<BedPose> bed = new();
-        /// The depot these goods came from, 255 for everything else.
-        readonly NetworkVariable<byte> origin = new(255);
+        readonly NetworkVariable<Deed> deed = new(Deed.None);
 
         ItemKind startKind;
         ItemPlace startPlace;
-        byte startOrigin = 255;
+        Deed startDeed = Deed.None;
+        float? startAmount;
         float age, still;
         bool wasInBed;
 
@@ -128,7 +153,9 @@ namespace Yol
         public bool Visible => Models[(int)Kind].activeSelf || Info.Goods && Broken[(int)Kind - (int)ItemKind.Melons].activeSelf;
         public BedPose Bed => bed.Value;
         public bool InBed => IsSpawned && place.Value.Where == ItemWhere.Bed;
-        public int Origin => origin.Value;
+        public Deed Deed => deed.Value;
+        /// Still on a shelf: whoever takes it pays for it.
+        public bool ForSale => IsSpawned && deed.Value.Seller != Deed.Nobody;
         /// Goods below this look and count as broken.
         public const float BrokenBelow = .5f;
         public string Name => Kind == ItemKind.Wheel && Amount <= 0 ? "Patlak teker" : Info.Name;
@@ -160,10 +187,11 @@ namespace Yol
 
         // --- server ---------------------------------------------------------------------------------
 
-        public static Item ServerSpawn(Item prefab, ItemKind kind, Vector3 position, Quaternion rotation, byte origin = 255)
+        public static Item ServerSpawn(Item prefab, ItemKind kind, Vector3 position, Quaternion rotation, Deed? deed = null, float? amount = null)
         {
             var it = Instantiate(prefab, position, rotation);
-            it.startOrigin = origin;
+            it.startAmount = amount;
+            it.startDeed = deed ?? Deed.None;
             it.startKind = kind;
             it.startPlace = new ItemPlace { Settled = true, Position = position, Rotation = rotation };
             it.NetworkObject.Spawn(true);
@@ -201,19 +229,22 @@ namespace Yol
             if (loss > 0) ServerSetAmount(Amount - loss);
         }
 
+        public void ServerSetDeed(Deed value) => deed.Value = value;
+
         public void ServerSetAmount(float value) => amount.Value = Mathf.Clamp(value, 0, Info.Full);
 
         void FixedUpdate()
         {
             var p = place.Value;
             if (!IsSpawned || !IsServer || p.Where != ItemWhere.Ground || p.Settled) return;
+            Land.Instance.Hold(transform.position, 2);
             age += Time.fixedDeltaTime;
             still = Body.linearVelocity.sqrMagnitude < .004f ? still + Time.fixedDeltaTime : 0;
             bool lost = transform.position.y < -40;
             if (!lost && age < MaxFall && (age < .3f || still < .25f)) return;
             Vector3 at = transform.position;
             // Still rolling after all this time, or fell out of the world: put it on the ground.
-            if ((lost || still < .25f) && Physics.Raycast(new Vector3(at.x, lost ? 200 : at.y + 1, at.z), Vector3.down, out var hit, 400, 1, QueryTriggerInteraction.Ignore))
+            if ((lost || still < .25f) && Physics.Raycast(new Vector3(at.x, lost ? 400 : at.y + 1, at.z), Vector3.down, out var hit, 800, 1, QueryTriggerInteraction.Ignore))
                 at = hit.point;
             place.Value = new ItemPlace { Settled = true, Position = at, Rotation = transform.rotation };
         }
@@ -225,9 +256,9 @@ namespace Yol
             if (IsServer)
             {
                 kind.Value = startKind;
-                amount.Value = ItemInfo.Of(startKind).Full;
+                amount.Value = startAmount ?? ItemInfo.Of(startKind).Full;
                 place.Value = startPlace;
-                origin.Value = startOrigin;
+                deed.Value = startDeed;
             }
             for (int i = 0; i < Models.Length; i++) Models[i].SetActive(i == (int)Kind);
             Trigger.radius = Kind switch { ItemKind.Wheel => .40f, ItemKind.Bag => .27f, ItemKind.Jerrycan => .22f, ItemKind.Melons or ItemKind.Eggs => .33f, ItemKind.Fridge => .52f, _ => .13f };
@@ -344,12 +375,32 @@ namespace Yol
                 bool broken = on && Amount < BrokenBelow, tied = on && InBed && bed.Value.Strap > 0;
                 if (Broken[i].activeSelf != broken) Broken[i].SetActive(broken);
                 if (Straps[i].activeSelf != tied) Straps[i].SetActive(tied);
+                bool freight = on && deed.Value.Job != 0;
+                if (Tags[i].activeSelf != freight) Tags[i].SetActive(freight);
                 on &= !broken;
             }
             bool raised = on && place.Value.Where == ItemWhere.UnderCar;
             if (RaisedJack.activeSelf != raised) RaisedJack.SetActive(raised);
             on &= !raised;
             if (m.activeSelf != on) m.SetActive(on);
+            if (Kind == ItemKind.Cash) ShowSum(on);
+        }
+
+        float shownSum = -1;
+
+        /// The more money, the thicker the wad.
+        void ShowSum(bool on)
+        {
+            var cam = Camera.main;
+            on &= cam && (cam.transform.position - transform.position).sqrMagnitude < SumReadable * SumReadable;
+            if (Sum.gameObject.activeSelf != on) Sum.gameObject.SetActive(on);
+            if (shownSum == Amount) return;
+            shownSum = Amount;
+            float thick = Mathf.Clamp(Mathf.Sqrt(Amount / 150), .35f, 2.4f);
+            Models[(int)Kind].transform.localScale = new Vector3(1, thick, 1);
+            Sum.transform.localPosition = Vector3.up * (WadHeight * thick + .0008f);
+            Sum.text = $"{Amount:0}";
+            Sum.GetComponent<Renderer>().sharedMaterial = Board.Ink;
         }
     }
 }

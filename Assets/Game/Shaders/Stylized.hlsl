@@ -30,6 +30,7 @@ struct Attributes
     float4 tangentOS  : TANGENT;
     half4 color       : COLOR;    // rgb: palette colour, sRGB. a: tile + 16 player colour + 32 glows
     float2 uv         : TEXCOORD0;
+    float2 use        : TEXCOORD1; // x: worn edge, y: dirt, both from ArtSource/lib.py
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -43,6 +44,7 @@ struct Varyings
     // centroid: with MSAA the pixel's middle can lie outside a sliver, far enough to turn a colour or the mist into neon
     centroid half4 color   : TEXCOORD4; // a: fog
     centroid half4 ambient : TEXCOORD5; // a: mist
+    centroid half2 use     : TEXCOORD6;
     UNITY_VERTEX_INPUT_INSTANCE_ID
     UNITY_VERTEX_OUTPUT_STEREO
 };
@@ -67,7 +69,9 @@ Varyings StylizedVertex(Attributes v)
     code -= 32 * glow;
     half accent = step(16, code);
     #if defined(YOL_GROUND)
-        o.uv = float3(v.uv, saturate(1.15 - distance(o.positionWS, _WorldSpaceCameraPos) * 0.014)); // z: detail fades with distance
+        // The ground has only points and normals: its map and its detail are laid on from above.
+        o.tangentWS = half4(normalize(half3(1, 0, 0) - normal * normal.x), -1);
+        o.uv = float3((o.positionWS.xz - _Place.xy) * _Place.z, saturate(1.15 - distance(o.positionWS, _WorldSpaceCameraPos) * 0.014)); // z: detail fades with distance
         o.color.rgb = 1;
         glow = 0;
     #else
@@ -77,6 +81,7 @@ Varyings StylizedVertex(Attributes v)
     #endif
     o.normalWS = half4(normal, glow);
     o.ambient.rgb = SampleSH(normal);
+    o.use = v.use;
 
     o.color.a = ComputeFogFactor(o.positionCS.z);
     float away = distance(o.positionWS, _WorldSpaceCameraPos);
@@ -98,6 +103,17 @@ Surface Sheet(Varyings i, float3 uv, half3 color, half strength)
     s.metallic = mask.r;
     s.occlusion = lerp(1, mask.g, strength);
     s.smoothness = mask.a;
+    #if !defined(YOL_GROUND)
+        // The painted tone decides where an edge has been rubbed bare and where dirt has stayed, so both follow the surface.
+        half uneven = saturate(0.5h + (mask.b - 0.5h) * 5);
+        half worn = saturate((i.use.x + uneven - 1.25h) * 4) * 0.6h;
+        s.color = lerp(s.color, s.color * 1.4h + 0.035h, worn);
+        s.smoothness = lerp(s.smoothness, 0.34h, worn);
+        half dirt = min(i.use.y * (1.35h - uneven), 0.85h);
+        s.color = lerp(s.color, _Dirt.rgb * (0.7h + 0.6h * uneven), dirt * 0.75h);
+        s.smoothness *= 1 - 0.75h * dirt;
+        s.metallic *= 1 - dirt;
+    #endif
     return s;
 }
 
@@ -122,7 +138,7 @@ half3 Shade(Varyings i, Surface s)
     half gloss = s.smoothness * s.smoothness;
     half power = exp2(1 + 9 * s.smoothness);
     half3 tint = lerp(half3(0.05h, 0.05h, 0.05h), s.color, s.metallic);
-    color += tint * sun.color * (pow(saturate(dot(s.normal, h)), power) * (power * 0.12h + 0.25h) * gloss * lit * _Specular);
+    color += tint * sun.color * (pow(saturate(dot(s.normal, h)), power) * (power * 0.12h + 0.25h) * gloss * lit * s.occlusion * _Specular);
 
     // Sky in the shiny parts and a light edge, both without a texture.
     half edge = 1 - saturate(dot(s.normal, view));
@@ -150,7 +166,7 @@ half4 StylizedFragment(Varyings i) : SV_Target
         color = map.rgb;
         strength = i.uv.z;
         // Grass and bare earth use different tiles of the same sheet.
-        uv = float3(uv.xy * _Detail.xy, lerp(_Detail.z, _Detail.w, step(0.5h, map.a)));
+        uv = float3(i.positionWS.xz * _Detail.x, lerp(_Detail.z, _Detail.w, step(0.5h, map.a)));
     #endif
     return half4(Shade(i, Sheet(i, uv, color, strength)), 1);
 }

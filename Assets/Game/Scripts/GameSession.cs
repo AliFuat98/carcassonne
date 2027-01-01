@@ -55,10 +55,22 @@ namespace Yol
             var nm = NetworkManager.Singleton;
             nm.ConnectionApprovalCallback = Approve;
             nm.OnClientDisconnectCallback += OnDisconnect;
+            Application.wantsToQuit += SaveFirst;
+        }
+
+        const float SaveSeconds = 30;
+        float nextSave;
+
+        /// Closing the window: the last moment when everything still exists.
+        static bool SaveFirst()
+        {
+            SaveGame.Write(true);
+            return true;
         }
 
         void OnDestroy()
         {
+            Application.wantsToQuit -= SaveFirst;
             if (NetworkManager.Singleton) NetworkManager.Singleton.OnClientDisconnectCallback -= OnDisconnect;
         }
 
@@ -84,10 +96,10 @@ namespace Yol
 
         public int SlotOf(ulong clientId) => slots[clientId];
 
-        /// Open a Steam room, then host in it.
-        public void HostSteam()
+        /// Open a Steam room, then host in it. save: the journey to continue, or null for a new one.
+        public void HostSteam(SaveGame.Data save = null)
         {
-            if (Connecting) return;
+            if (Connecting || leaving) return;
             LastMessage = null;
             Busy = "Oda açılıyor...";
             SteamRoom.Create(MaxPlayers, error =>
@@ -95,6 +107,7 @@ namespace Yol
                 if (!this) return;
                 if (error != null) { Fail(error); return; }
                 UseSteam().Admit = SteamRoom.IsMember;
+                SaveGame.Begin(save);
                 if (!NetworkManager.Singleton.StartHost()) { Fail("Oyun kurulamadı. Steam'i yeniden başlatıp dene."); Leave(); }
             });
         }
@@ -127,10 +140,12 @@ namespace Yol
             return t;
         }
 
-        public bool HostLan()
+        public bool HostLan(SaveGame.Data save = null)
         {
+            if (leaving) return false; // the title already shows while the last game still closes
             LastMessage = null;
             UseLan("127.0.0.1");
+            SaveGame.Begin(save);
             if (NetworkManager.Singleton.StartHost()) return true;
             LastMessage = $"Oyun kurulamadı. {Port} numaralı port başka bir programda açık olabilir.";
             Leave();
@@ -179,6 +194,7 @@ namespace Yol
         IEnumerator Reload()
         {
             leaving = true;
+            SaveGame.Write(true);
             SteamRoom.Leave();
             var nm = NetworkManager.Singleton;
             nm.Shutdown();
@@ -203,7 +219,14 @@ namespace Yol
                     JoinSteam(room);
                 }
             }
-            if (Playing) return;
+            if (Playing)
+            {
+                if (nextSave == 0) nextSave = Time.unscaledTime + SaveSeconds;
+                if (!IsHost || leaving || Time.unscaledTime < nextSave) return;
+                nextSave = Time.unscaledTime + SaveSeconds;
+                SaveGame.Write(false);
+                return;
+            }
             // title backdrop: slow orbit around the parked car
             float a = Time.unscaledTime * 4 + 200;
             Vector3 focus = TitleFocus.position + Vector3.up * 1.4f;

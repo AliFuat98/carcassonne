@@ -21,7 +21,9 @@ namespace Yol
         public Transform[] WheelMeshes;
         public WheelCollider[] Wheels;
         public Collider[] BodyColliders;
-        public Transform SteeringWheel, PedalGas, PedalBrake;
+        public Transform SteeringWheel, PedalGas, PedalBrake, PedalClutch;
+        /// The clutch pedal itself, hanging from its pivot; PedalClutch is the place on it for the foot.
+        public Transform ClutchArm;
         /// On the dash: speed, revs and fuel, and lamps for a nearly empty tank and for whatever stands open.
         public Transform Needle, NeedleRpm, NeedleFuel;
         public GameObject LampFuel, LampGate, LampHatch;
@@ -78,7 +80,7 @@ namespace Yol
         [Header("Fuel (litres)")]
         public float Tank = 60;
         public float StartFuel = 35;
-        public float LitresPerKm = 11, LitresPerMinuteOfGas = .6f, LitresPerMinuteIdle = .1f;
+        public float LitresPerKm = 5, LitresPerMinuteOfGas = .6f, LitresPerMinuteIdle = .1f;
         [Tooltip("The engine coughs from here on down")]
         public float LastLitres = 1.5f;
 
@@ -94,7 +96,7 @@ namespace Yol
         EngineState motor;
         float cranked, shudder, keyPose;
         bool gasHeld = true, missed;
-        Quaternion keyRest, leverRest;
+        Quaternion keyRest, leverRest, clutchRest;
         const int HatchBit = 1 << Seats, GateBit = 2 << Seats;
         const float WheelRadius = .44f, FlatRadius = .35f, Hang = .05f; // a lifted wheel hangs this much lower
         readonly float[] spin = new float[WheelCount];
@@ -140,6 +142,7 @@ namespace Yol
             {
                 if (!IsSpawned || Motor != EngineState.Running) return false;
                 float rough = Damage.Roughness;
+                if (rough > 0 && Aboard(Skill.EngineEar)) rough = 0;
                 if (Fuel < LastLitres) rough = Mathf.Max(rough, Mathf.Lerp(.48f, .34f, Fuel / LastLitres));
                 return rough > 0 && Mathf.PerlinNoise((float)(NetworkManager.ServerTime.Time % 4096) * 2.6f, 3) < rough;
             }
@@ -160,6 +163,12 @@ namespace Yol
         /// Degrees the gear lever is away from its rest, forward is positive.
         public float LeverAngle { get; private set; }
         const float ReachKnob = .2f, MoveLever = .2f, LeaveKnob = .26f, LeverSwing = 11; // seconds, degrees
+        /// 0 the driver's left foot rests on the floor, 1 it holds the clutch down. On the way there it first finds the pedal.
+        public float Clutch { get; private set; }
+        /// How far the pedal is down, 0..1.
+        public float ClutchDown => Mathf.InverseLerp(FootFinds, 1, Clutch);
+        public const float FootFinds = .4f;
+        const float StepOnClutch = .17f, LetClutchUp = .38f, ClutchSwing = -22; // seconds, degrees
         int shownGear;
         float stroke = 1; // of the lever, from one side to the other
         int leverSide = -1;
@@ -238,6 +247,27 @@ namespace Yol
             return null;
         }
 
+        Player driver;
+        int driverFrame = -1;
+
+        /// Whoever sits behind the wheel.
+        public Player Driver
+        {
+            get
+            {
+                if (driverFrame != Time.frameCount) (driverFrame, driver) = (Time.frameCount, IsSpawned ? Occupant(0) : null);
+                return driver;
+            }
+        }
+
+        /// Somebody in the cab or on the bed can do this.
+        public bool Aboard(Skill s)
+        {
+            foreach (var p in Player.All)
+                if (p.Ride == this && p.Skills.Has(s)) return true;
+            return false;
+        }
+
         void Awake()
         {
             groundMask = LayerMask.GetMask("Default");
@@ -250,6 +280,7 @@ namespace Yol
             Trade = GetComponent<Trade>();
             keyRest = Key.localRotation;
             leverRest = GearLever.localRotation;
+            clutchRest = ClutchArm.localRotation;
             Spots = GetComponentsInChildren<Interactable>(true);
             hatchRest = Hatch.localRotation;
             gateRest = Gate.localRotation;
@@ -314,6 +345,8 @@ namespace Yol
             if (OwnerClientId != clientId) NetworkObject.ChangeOwnership(clientId);
         }
 
+        public void ServerSetFuel(float litres) => fuel.Value = exactFuel = Mathf.Clamp(litres, 0, Tank);
+
         /// Takes what fits in the tank and returns how much that was.
         public float ServerRefuel(float litres)
         {
@@ -325,7 +358,7 @@ namespace Yol
         void Update()
         {
             if (!IsSpawned || !IsServer || exactFuel <= 0 || Motor != EngineState.Running) return;
-            exactFuel = Mathf.Max(0, exactFuel - Time.deltaTime * (Mathf.Abs(ForwardSpeed) / 1000 * LitresPerKm + (Controls.y * LitresPerMinuteOfGas + LitresPerMinuteIdle) / 60));
+            exactFuel = Mathf.Max(0, exactFuel - Time.deltaTime * (Mathf.Abs(ForwardSpeed) / 1000 * LitresPerKm + (Controls.y * LitresPerMinuteOfGas + LitresPerMinuteIdle) / 60) * Skills.By(Driver, Skill.Thrifty, Skills.FuelUse));
             if (exactFuel <= 0 || fuel.Value - exactFuel > .05f) fuel.Value = exactFuel;
         }
 
@@ -334,7 +367,7 @@ namespace Yol
         public bool DevDriven;
 
         /// Playtest hook, server only.
-        public void DevFuel(float litres) => fuel.Value = exactFuel = litres;
+        public void DevFuel(float litres) => ServerSetFuel(litres);
 #endif
 
         // --- driving (owner) -------------------------------------------------------------
@@ -402,6 +435,7 @@ namespace Yol
         void FixedUpdate()
         {
             if (!IsSpawned || !IsOwner) return;
+            Land.Instance.Hold(transform.position);
             bool driven = Occupant(0);
 #if DEVELOPMENT_BUILD
             driven |= DevDriven;
@@ -420,7 +454,10 @@ namespace Yol
             Brake = Pedal(Brake, braking ? Mathf.Abs(gas) : 0, BrakeRate, dt);
 
             float wheelRpm = (Mathf.Abs(Wheels[2].rpm) + Mathf.Abs(Wheels[3].rpm)) / 2;
-            float torque = Engine.Step(Throttle, reverse, motor, RoadRpm(Mathf.Abs(speed)), wheelRpm, dt) / 2 * Damage.Power * (missed ? .3f : 1);
+            Engine.ShiftGap = Skills.By(Driver, Skill.QuickShift, Skills.ShiftGap);
+            // A sick engine is weak at speed, but at a crawl it still gets a full truck up every hill.
+            float sick = Mathf.Lerp(1, Damage.Power * (missed ? .3f : 1), Mathf.InverseLerp(1, 5, Mathf.Abs(speed)));
+            float torque = Skills.By(Driver, Skill.HeavyFoot, Skills.Torque) * Engine.Step(Throttle, reverse, motor, RoadRpm(Mathf.Abs(speed)), wheelRpm, dt) / 2 * sick;
             if (lifted) torque = 0;
             float engineDrag = Engine.Drag(Throttle) / 2, loaded = Load.Grip;
 
@@ -617,6 +654,10 @@ namespace Yol
             ShiftHand = Mathf.MoveTowards(ShiftHand, busy ? 1 : 0, dt / (busy ? ReachKnob : LeaveKnob));
             LeverAngle = Mathf.SmoothStep(-leverSide, leverSide, stroke) * LeverSwing;
             GearLever.localRotation = Quaternion.Euler(LeverAngle, 0, 0) * leverRest;
+            // Down before the lever moves, and up again once it is in; also while the starter turns.
+            bool press = busy || Motor == EngineState.Cranking;
+            Clutch = Mathf.MoveTowards(Clutch, press ? 1 : 0, dt / (press ? StepOnClutch : LetClutchUp));
+            ClutchArm.localRotation = Quaternion.Euler(Mathf.SmoothStep(0, ClutchSwing, ClutchDown), 0, 0) * clutchRest;
         }
 
         // --- helpers -----------------------------------------------------------------------------

@@ -10,10 +10,12 @@ Shader "Yol/Stylized"
         [HDR] _Glow ("Glow", Color) = (0, 0, 0, 1)
         _ShadowTint ("Shadow tint", Color) = (1, 1, 1, 1)
         _Rim ("Light edge", Color) = (0, 0, 0, 1)
+        _Dirt ("Dust and mud", Color) = (.3, .27, .22, 1)
         _NormalScale ("Relief", Range(0, 2)) = 1
         _ToneScale ("Painted tone", Range(0, 2)) = 1
         _Specular ("Highlights", Range(0, 2)) = 1
         [HideInInspector] _Detail ("Detail", Vector) = (1, 1, 0, 0)
+        [HideInInspector] _Place ("Place", Vector) = (0, 0, 1, 0)
         [HideInInspector] _Cutoff ("Cutoff", Float) = .5
         [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull", Float) = 2
     }

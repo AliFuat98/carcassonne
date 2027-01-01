@@ -1,8 +1,10 @@
 #!/bin/bash
 # Playtest on this machine (needs a test build: Tools/unity.sh BuildTest).
-# Usage: Tools/playtest.sh <output folder> [coop|solo|bench|sweep|walk|drive|road|car|feel|bed|hands|goods|rescue|spawn|steam|steamroom]
+# Usage: Tools/playtest.sh <output folder> [coop|solo|bench|sweep|walk|views|land|drive|road|car|feel|bed|hands|goods|trade|rescue|spawn|steam|steamroom]
 #   bench: cost of a frame from fixed views, with pictures. sweep: the same for single graphics settings. Run them alone.
 #   walk: pictures of the waddle, and how little of it the walker's own view feels.
+#   views: getting in and out of the cab picture by picture, and the skill map. Under a minute.
+#   land: the places on the map, the pieces that come and go, and the track into the hills from both sides.
 #   drive: gears, grip, slides, sound and dust; HANDLING lines are measurements to tune by.
 #   road: bumps, puddles, camera movement, and a crash with a passenger.
 #   car: the view from the seats, steady prompts, trunk, flat tyre, wheel change, engine repair.
@@ -10,6 +12,7 @@
 #   bed: loading, holding and tying down goods, drives at three speeds, and a friend who holds; the driver's hands and
 #     a fridge on the back. hands: only those last two.
 #   goods: one player uses every item, the station and the jerrycan. rescue: two players help each other.
+#   trade: prices, buying and selling, freight, saving and continuing, and two players dealing at once.
 #   goods and rescue use their own ports, so they can run next to the others.
 #   steam: the coop test over Steam's sockets. steamroom: opens a real Steam room. Both need Steam running.
 cd "$(dirname "$0")/.."
@@ -28,6 +31,17 @@ elif [ $MODE = bench ] || [ $MODE = sweep ]; then
   run bench bench 1920 1080; LOGS="$OUT/bench.log"
 elif [ $MODE = walk ]; then
   ARGS="-nosteam -port 7840"; run walk walk 1280 720; LOGS="$OUT/walk.log"
+elif [ $MODE = views ]; then
+  LOGS=; P=7880
+  for r in seat0 seat1 map; do
+    ARGS="-nosteam -port $P"; P=$((P + 1)); run $r $r 1920 1080; LOGS="$LOGS $OUT/$r.log"
+  done
+elif [ $MODE = land ]; then
+  # four parts side by side, a bit more than a minute
+  LOGS=; P=7890
+  for r in landviews landflight landhill landdown; do
+    ARGS="-nosteam -port $P"; P=$((P + 1)); run $r $r 1280 720; LOGS="$LOGS $OUT/$r.log"
+  done
 elif [ $MODE = drive ]; then
   # five parts side by side, about a minute
   LOGS=; P=7803
@@ -61,6 +75,14 @@ elif [ $MODE = hands ]; then
   ARGS="-nosteam -port 7860"; run hands hands 1280 720
   ARGS="-nosteam -port 7861"; run porter porter 1280 720
   LOGS="$OUT/hands.log $OUT/porter.log"
+elif [ $MODE = trade ]; then
+  # four parts side by side
+  LOGS=; P=7870
+  for r in trade freight journey; do
+    ARGS="-nosteam -port $P"; P=$((P + 1)); run $r $r 1280 720; LOGS="$LOGS $OUT/$r.log"
+  done
+  ARGS="-nosteam -port $P"; run deal deal 960 540; run dealjoin dealjoin 960 540
+  LOGS="$LOGS $OUT/deal.log $OUT/dealjoin.log"
 elif [ $MODE = goods ]; then
   ARGS="-nosteam -port 7801"; run goods goods 1920 1080; LOGS="$OUT/goods.log"
 elif [ $MODE = rescue ]; then

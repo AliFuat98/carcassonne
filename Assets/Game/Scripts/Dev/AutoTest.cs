@@ -19,6 +19,17 @@ namespace Yol
         int failures;
         Func<(Vector3 pos, Vector3 target)> shotCamera;
 
+        /// The journey of whoever plays on this computer stays out of it. The menu looks for one as soon as it opens.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void KeepOffTheSave()
+        {
+            var a = Environment.GetCommandLineArgs();
+            int i = Array.IndexOf(a, "-autotest");
+            if (i < 0) return;
+            SaveGame.On = a[i + 1] == "journey";
+            SaveGame.Folder = a[Array.IndexOf(a, "-out") + 1];
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
         {
@@ -131,7 +142,7 @@ namespace Yol
         static float Side(int seat) => seat % 2 == 0 ? -1 : 1;
         Vector3 DoorSpot(int seat) => new(Side(seat) * 1.75f, 0, Car.SeatAnchors[seat].localPosition.z - .25f);
         Vector3 DoorPanel(int seat) => Car.HandlesOutside[seat].position;
-        /// On the road next to the village, facing the long open way round to the station.
+        /// On the road next to the village, facing the way to the station.
         IEnumerator OnRoad(float speed = 0)
         {
             var (at, yaw) = RoadStart;
@@ -143,8 +154,9 @@ namespace Yol
             get
             {
                 var road = RoadPath.Instance;
-                Vector3 d = road.Points[82] - road.Points[83];
-                return (road.Points[83], Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg);
+                int i = road.Nearest(Station.Instance.Depots[0].transform.position) + 4;
+                Vector3 d = road.Points[i + 1] - road.Points[i];
+                return (road.Points[i], Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg);
             }
         }
 
@@ -152,8 +164,12 @@ namespace Yol
         {
             yield return WalkTo(new Vector3(x < 0 ? -2 : 2, 0, -4.6f));
             yield return WalkTo(new Vector3(x, 0, -4.7f));
-            yield return Use(() => Car.transform.TransformPoint(new Vector3(x, 2.1f, CarCargo.Back)), "Kasaya çık");
-            yield return Until(() => Me.Bed == Car, 2, "on the bed");
+            Me.LookAt(Car.transform.TransformPoint(new Vector3(x, 1.6f, 0)));
+            next.Move = Vector2.up;
+            next.Jump = next.JumpHold = true;
+            yield return Until(() => Me.Bed == Car, 2, "jumped onto the bed");
+            next.Move = Vector2.zero;
+            next.JumpHold = false;
             yield return new WaitForSeconds(.8f);
         }
 
@@ -178,9 +194,11 @@ namespace Yol
         IEnumerator ClimbDown()
         {
             yield return Tread(Me.Rider.Feet.x, CarCargo.Back + .5f);
-            float x = Me.Rider.Feet.x;
-            yield return Use(() => Car.transform.TransformPoint(new Vector3(x, 2.3f, CarCargo.Back)), "Kasadan in");
-            yield return Until(() => !Me.Bed, 2, "off the bed");
+            Me.LookAt(Car.transform.TransformPoint(new Vector3(Me.Rider.Feet.x, 2.3f, -9)));
+            next.Move = Vector2.up;
+            next.Jump = true;
+            yield return Until(() => !Me.Bed, 2, "off the bed, over its back");
+            next.Move = Vector2.zero;
             yield return new WaitForSeconds(.7f);
             Vector3 local = Car.transform.InverseTransformPoint(Me.transform.position);
             Check(local.z < -3.7f && Mathf.Abs(local.y) < .8f, $"standing behind the truck at {local}");
@@ -283,6 +301,9 @@ namespace Yol
             yield return new WaitForSeconds(1);
             if (role == "solo") { yield return Solo(); Finish(); yield break; }
             if (role == "bench") { yield return Bench(); Finish(); yield break; }
+            if (role.StartsWith("land")) { yield return LandTest(); Finish(); yield break; }
+            if (role == "map") { yield return MapViews(); Finish(); yield break; }
+            if (role is "seat0" or "seat1") { yield return SeatViews(role == "seat0" ? 0 : 1); Finish(); yield break; }
             if (role == "walk") { yield return WalkTest(); Finish(); yield break; }
             if (role == "road") { yield return RoadTest(); Finish(); yield break; }
             if (role == "views") { yield return ViewsTest(); Finish(); yield break; }
@@ -294,6 +315,7 @@ namespace Yol
             if (role is "crash" or "crashjoin") { yield return CrashTest(role == "crash"); Finish(); yield break; }
             if (role.StartsWith("drive")) { yield return DriveTest(); Finish(); yield break; }
             if (role.StartsWith("bed") || role.StartsWith("haul") || role is "hands" or "porter") { yield return BedTest(); Finish(); yield break; }
+            if (role is "trade" or "freight" or "journey" or "deal" or "dealjoin") { yield return TradeTest(); Finish(); yield break; }
             if (role == "goods") { yield return GoodsTest(); Finish(); yield break; }
             if (role is "rescue" or "rescuejoin") { yield return RescueTest(role == "rescue"); Finish(); yield break; }
             if (role == "steamroom") { yield return RealRoom(); Finish(); yield break; }
@@ -396,6 +418,7 @@ namespace Yol
         /// Stand on the ground at a point, and wait until the view has settled.
         IEnumerator Go(Vector3 p)
         {
+            Land.Instance.Hold(p, 40);
             if (Physics.Raycast(p + Vector3.up * 1.2f, Vector3.down, out var hit, 8, 1, QueryTriggerInteraction.Ignore)) p = hit.point;
             Me.DevMove(p + Vector3.up * .05f);
             yield return new WaitForSeconds(.35f);
@@ -565,7 +588,8 @@ namespace Yol
             yield return Look(() => Car.FuelCap.position, "Bidon boş", false);
             Vector3 pump = Spot(InteractKind.Pump);
             yield return Go(pump + st.forward * 1.3f);
-            yield return Hold(() => pump, "Bidonu doldur", () => can.Amount == 20, "f_pump");
+            yield return Hold(() => pump, "Bidonu doldur, 20 lira (veresiye)", () => can.Amount == 20, "f_pump");
+            yield return Until(() => Trade.Instance.Debt == 20, 1, "no money on them: it goes on the slate");
             yield return Look(() => pump, "Bidon dolu", false);
             yield return Go(Car.transform.TransformPoint(DoorSpot(0)));
             yield return Use(() => DoorPanel(0), "Kapıyı aç");
@@ -784,22 +808,24 @@ namespace Yol
         /// Degrees between where the car points and where it goes.
         float Slide => Car.Velocity.magnitude < 3 ? 0 : Vector3.SignedAngle(Vector3.ProjectOnPlane(Car.transform.forward, Vector3.up), Vector3.ProjectOnPlane(Car.Velocity, Vector3.up), Vector3.up);
 
-        /// The most level open field on the map, big enough to skid around in.
+        /// The most level open field near the village, big enough to skid around in.
         Vector3 Field()
         {
             float best = float.MaxValue;
-            Vector3 at = default;
-            for (int x = -110; x <= 110; x += 10)
-                for (int z = -110; z <= 110; z += 10)
+            Vector3 at = default, home = RoadStart.at;
+            Land.Instance.Hold(home, 260);
+            for (float x = home.x - 220; x <= home.x + 220; x += 10)
+                for (float z = home.z - 220; z <= home.z + 220; z += 10)
                 {
                     float lo = float.MaxValue, hi = float.MinValue;
                     for (int i = 0; i < 80; i++)
                     {
-                        Vector3 p = new Vector3(x, 60, z) + Quaternion.Euler(0, i * 137.5f, 0) * Vector3.forward * (Mathf.Sqrt(i / 80f) * 34);
-                        if (!Physics.SphereCast(p, .9f, Vector3.down, out var hit, 100, 1, QueryTriggerInteraction.Ignore)) { lo = -99; break; }
-                        if (!hit.collider.name.StartsWith("Terrain")) hi = Mathf.Max(hi, hit.point.y + 2);
+                        Vector3 p = new Vector3(x, 120, z) + Quaternion.Euler(0, i * 137.5f, 0) * Vector3.forward * (Mathf.Sqrt(i / 80f) * 34);
+                        if (!Physics.SphereCast(p, .9f, Vector3.down, out var hit, 200, 1, QueryTriggerInteraction.Ignore)) { (lo, hi) = (0, 9999); break; } // nothing there
+                        if (!hit.collider.name.StartsWith("Ground")) hi = Mathf.Max(hi, hit.point.y + 2);
                         lo = Mathf.Min(lo, hit.point.y);
                         hi = Mathf.Max(hi, hit.point.y);
+                        if (hi - lo > best) break;
                     }
                     if (hi - lo < best) { best = hi - lo; at = new Vector3(x, (hi + lo) / 2, z); }
                 }
@@ -811,6 +837,7 @@ namespace Yol
         {
             next.Move = Vector2.zero;
             next.Handbrake = false;
+            Land.Instance.Hold(at, 60);
             Physics.Raycast(at + Vector3.up * 40, Vector3.down, out var hit, 80, 1, QueryTriggerInteraction.Ignore);
             var rb = CarBody;
             rb.position = hit.point + Vector3.up * .08f;
@@ -980,7 +1007,8 @@ namespace Yol
             var road = RoadPath.Instance;
             int n = road.Points.Length;
             Vector3 Along(int i) => (road.Points[(i + 1) % n] - road.Points[i % n]).normalized;
-            for (int i = 6; i < 9; i += 2)
+            Land.Instance.Hold(road.Points[road.Rough], 60);
+            for (int i = road.Rough + 2; i < road.Rough + 5; i += 2)
                 yield return From("road_holes" + i, road.Points[i] + Vector3.up * 1.7f, road.Points[i] + Along(i) * 7);
             FindFirstObjectByType<Hud>().SetPaused(true);
             yield return new WaitForSeconds(.3f);
@@ -993,8 +1021,8 @@ namespace Yol
             foreach (float cruise in new[] { 9f, 14f, 20f })
             {
                 // from the first rough stretch on
-                Vector3 dir = Along(4);
-                yield return Place(road.Points[4], Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg, cruise);
+                Vector3 dir = Along(road.Rough);
+                yield return Place(road.Points[road.Rough], Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg, cruise);
                 Vector3 low = Vector3.zero, high = Vector3.zero;
                 int thumps = Car.GetComponent<CarEffects>().Thumps;
                 float air = 0, turn = 0, wide = 0;
@@ -1023,7 +1051,7 @@ namespace Yol
             next.Move = Vector2.zero;
             float set = PlayerPrefs.GetFloat("yol.motion", 1);
             Options.Motion = 0;
-            yield return Place(road.Points[4], 0, 0);
+            yield return Place(road.Points[road.Rough], 0, 0);
             yield return new WaitForEndOfFrame();
             Vector3 rest = Car.transform.InverseTransformPoint(Camera.main.transform.position);
             next.Move = Vector2.up;
@@ -1504,27 +1532,32 @@ namespace Yol
         IEnumerator FullOnRoad()
         {
             var road = RoadPath.Instance;
-            Vector3 dir = (road.Points[5] - road.Points[4]).normalized;
+            Vector3 dir = (road.Points[road.Rough + 1] - road.Points[road.Rough]).normalized;
             foreach (float v in new[] { 15f, 18f })
             {
-                yield return Place(road.Points[4], Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg, 5);
+                yield return Place(road.Points[road.Rough], Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg, 5);
                 yield return Lap(v, 20, (slide, loose) => Check(slide < 16 && loose <= .6f /* a puddle */, $"full car is calm on the road at {v * 3.6f:0} km/h"));
                 Log($"HANDLING full car, tyres after that: {string.Join(" ", Enumerable.Range(0, 4).Select(i => Car.Damage.Tyre(i).ToString("0.00")))}");
             }
             yield return Outside("l_full", new Vector3(-4.6f, 2f, 5.6f), new Vector3(0, 1.2f, 0));
             yield return LookSide(0, 6);
             yield return Shot("l_hud");
-            // the worst that can happen: full car, wrecked engine, up the steepest bit of road
+            // the worst that can happen: full car, wrecked engine, up the steepest bit of every road
             Car.Damage.ServerHit(20, new Vector3(0, .9f, 3.4f));
             Car.Damage.ServerHit(20, new Vector3(0, .9f, 3.4f));
-            int n = road.Points.Length, steep = Enumerable.Range(0, n).OrderByDescending(i => (road.Points[(i + 1) % n].y - road.Points[i].y) / Vector3.Distance(road.Points[(i + 1) % n], road.Points[i])).First();
-            dir = (road.Points[(steep + 1) % n] - road.Points[steep]).normalized;
-            yield return Place(road.Points[steep], Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg, 0);
-            yield return StartEngine();
-            Vector3 low = Car.transform.position;
-            next.Move = Vector2.up;
-            yield return new WaitForSeconds(6);
-            Check(Vector3.Dot(Car.transform.position - low, dir) > 3, $"wrecked and full it still climbs {Mathf.Asin(dir.y) * Mathf.Rad2Deg:0.0} deg: {Vector3.Dot(Car.transform.position - low, dir):0.0} m in 6 s");
+            foreach (var way in road.Roads)
+            {
+                var p = way.points;
+                int steep = Enumerable.Range(0, p.Length - 1).OrderByDescending(i => Mathf.Abs(p[i + 1].y - p[i].y) / Vector3.Distance(p[i + 1], p[i])).First();
+                dir = (p[steep + 1] - p[steep]).normalized;
+                if (dir.y < 0) dir = -dir;
+                yield return Place(p[steep], Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg, 0);
+                yield return StartEngine();
+                Vector3 low = Car.transform.position;
+                next.Move = Vector2.up;
+                yield return new WaitForSeconds(6);
+                Check(Vector3.Dot(Car.transform.position - low, dir) > 6, $"wrecked and full ({CarBody.mass:0} kg) it still climbs {Mathf.Asin(dir.y) * Mathf.Rad2Deg:0.0} deg: {Vector3.Dot(Car.transform.position - low, dir):0.0} m in 6 s, now {Car.ForwardSpeed * 3.6f:0} km/h");
+            }
         }
 
         /// Says why the screen went back to keyboard names.

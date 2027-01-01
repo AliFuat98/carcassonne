@@ -21,6 +21,7 @@
 .title__panel { width: 440px; padding: 36px 40px 30px 40px; background-color: var(--panel); border-radius: 14px; }
 .title__name { -unity-font-definition: url("project://database/Assets/Game/UI/LilitaOne-Regular.ttf"); font-size: 76px; color: var(--sand); margin: 0; padding: 0; }
 .title__sub { font-size: 20px; color: var(--cream); margin: 0 0 26px 0; padding: 0; white-space: normal; }
+.title__saved { font-size: 16px; color: var(--sand); margin: 8px 0 16px 0; padding: 0; white-space: normal; }
 .label { font-size: 16px; color: var(--cream); margin: 22px 0 6px 0; padding: 0; }
 .message { font-size: 17px; color: var(--sand); white-space: normal; min-height: 48px; margin: 14px 0 0 0; padding: 0; }
 
@@ -32,6 +33,7 @@
 .button--primary { background-color: var(--rust); }
 .button--primary:hover { background-color: var(--rust-light); }
 .button--primary:active { background-color: var(--rust-dark); }
+.button--second { height: 46px; font-size: 19px; }
 .button--quiet { height: 40px; font-size: 17px; background-color: rgba(0, 0, 0, 0); color: var(--cream); align-self: flex-start; padding: 0 12px; margin-left: -12px; }
 .button--right { margin-left: auto; margin-right: -12px; }
 
@@ -71,15 +73,15 @@
 .prompt__fill { height: 10px; width: 0; border-radius: 5px; background-color: var(--gold); }
 
 /* needs */
-.needs { position: absolute; left: 40px; bottom: 92px; width: 266px; padding: 12px 16px 6px 16px; background-color: var(--panel-soft); border-radius: 12px; }
-.need { flex-direction: row; align-items: center; margin: 0 0 6px 0; }
-.need__name { width: 78px; font-size: 17px; color: var(--cream-light); margin: 0; padding: 0; }
-.need__bar { flex-grow: 1; height: 12px; border-radius: 6px; background-color: var(--ink-dark); overflow: hidden; }
-.need__fill { height: 12px; border-radius: 6px; }
-.need__fill--food { background-color: #c77b58; }
-.need__fill--water { background-color: #8caba1; }
-.need__fill--bladder { background-color: #b3a555; }
-.need__fill--urgent { background-color: var(--rust-light); }
+.needs { position: absolute; left: 34px; bottom: 32px; flex-direction: row; }
+/* a small picture that empties like a glass: the dark shape stays, the light one is cut off from above */
+.need { width: 38px; height: 38px; margin: 0 8px 0 0; opacity: 0.55; transition-property: opacity, scale; transition-duration: 0.35s; }
+.need--matters { opacity: 1; }
+.need--urgent { scale: 1.16; }
+.need__shape { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
+.need__cut { position: absolute; left: 0; right: 0; bottom: 0; overflow: hidden; }
+.need__fill { position: absolute; left: 0; bottom: 0; width: 38px; height: 38px; }
+.need--urgent .need__fill, .need--urgent .need__shape { -unity-background-image-tint-color: #d9805f; }
 
 /* bag */
 .bag { position: absolute; left: 0; right: 0; bottom: 34px; align-items: center; }
@@ -99,7 +101,6 @@
 .toast { position: absolute; left: 50%; top: 96px; translate: -50% 0; font-size: 21px; margin: 0; padding: 10px 20px; background-color: var(--panel); border-radius: 10px; }
 
 .hints { position: absolute; left: 40px; bottom: 38px; font-size: 17px; padding: 9px 16px; margin: 0; background-color: var(--panel-soft); border-radius: 10px; white-space: pre; }
-.money { position: absolute; right: 40px; top: 78px; font-size: 22px; padding: 8px 16px; margin: 0; color: var(--sand); background-color: var(--panel-soft); border-radius: 10px; }
 .count { position: absolute; right: 40px; top: 32px; font-size: 17px; padding: 8px 16px; margin: 0; background-color: var(--panel-soft); border-radius: 10px; }
 
 /* holding goods: keep the ball in the middle */
@@ -114,7 +115,39 @@
 .pause__panel { width: 420px; padding: 32px 36px; background-color: var(--panel); border-radius: 14px; }
 .pause__name { -unity-font-definition: url("project://database/Assets/Game/UI/LilitaOne-Regular.ttf"); font-size: 44px; color: var(--sand); margin: 0; padding: 0; }
 .pause__lan { font-size: 18px; white-space: normal; color: var(--cream); margin: 6px 0 24px 0; padding: 0; }
+.pause__jobs { font-size: 17px; white-space: normal; color: var(--sand); margin: -8px 0 22px 0; padding: 0; }
 .pause__gap { height: 10px; }
+.pause__keys { position: absolute; left: 40px; bottom: 34px; margin: 0; padding: 0; font-size: 17px; color: var(--cream); white-space: pre; }
+
+/* the page with the skills: a road map, laid out in SkillBook.cs */
+.map { align-items: center; justify-content: center; background-color: rgba(47, 38, 43, 0.72); }
+.map__sheet { width: 1640px; height: 940px; flex-shrink: 0; -unity-background-scale-mode: stretch-to-fill; }
+.map__roads { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
+.map__hub { position: absolute; }
+.map__name { position: absolute; left: 640px; width: 360px; top: 34px; height: 66px; -unity-font-definition: url("project://database/Assets/Game/UI/LilitaOne-Regular.ttf"); font-size: 38px; -unity-text-align: middle-center; color: var(--ink-dark); background-color: var(--cream-light); border-width: 3px; border-color: var(--ink-dark); border-radius: 8px; margin: 0; padding: 0; }
+.map__close { position: absolute; right: 40px; top: 40px; height: 44px; font-size: 18px; padding: 0 18px; }
+.sign { position: absolute; width: 160px; height: 68px; padding: 6px 12px 0 12px; border-width: 3px; border-color: var(--cream-light); border-radius: 9px; }
+.sign__name { -unity-font-definition: url("project://database/Assets/Game/UI/LilitaOne-Regular.ttf"); font-size: 27px; color: var(--cream-light); margin: 0; padding: 0; -unity-text-align: upper-center; }
+.sign__bar { height: 9px; margin: 6px 0 0 0; border-radius: 5px; background-color: rgba(47, 38, 43, 0.6); overflow: hidden; }
+.sign__fill { height: 9px; width: 0; border-radius: 5px; background-color: var(--cream-light); }
+.sign__points { position: absolute; right: -19px; top: -19px; width: 38px; height: 38px; border-radius: 19px; border-width: 3px; border-color: var(--ink-dark); background-color: var(--cream-light); color: var(--ink-dark); font-size: 21px; -unity-text-align: middle-center; margin: 0; padding: 0; -unity-font-definition: url("project://database/Assets/Game/UI/LilitaOne-Regular.ttf"); }
+.node { position: absolute; margin: 0; padding: 0; border-width: 0; background-color: rgba(0, 0, 0, 0); transition-property: scale; transition-duration: 0.14s; transition-timing-function: ease-out-back; }
+.node:hover, .node:focus { scale: 1.13 1.13; background-color: rgba(0, 0, 0, 0); border-width: 0; }
+.node:active { scale: 1.02 1.02; background-color: rgba(0, 0, 0, 0); }
+.node__glow { position: absolute; opacity: 0; }
+.node__plate { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
+.node__icon { position: absolute; left: 18%; right: 18%; top: 18%; bottom: 18%; transition-property: opacity; transition-duration: 0.2s; }
+.node--far .node__plate { left: 7%; right: 7%; top: 7%; bottom: 7%; }
+.node--far .node__icon { left: 25%; right: 25%; top: 25%; bottom: 25%; opacity: 0.68; }
+.card { position: absolute; width: 340px; padding: 14px 20px 16px 26px; background-color: #2f262b; border-radius: 11px; border-width: 2px; border-color: var(--cream); overflow: hidden; opacity: 0; transition-property: opacity; transition-duration: 0.1s; }
+.card--on { opacity: 1; }
+.card__strip { position: absolute; left: 0; top: 0; bottom: 0; width: 9px; }
+.card__name { -unity-font-definition: url("project://database/Assets/Game/UI/LilitaOne-Regular.ttf"); font-size: 28px; color: var(--cream-light); margin: 0; padding: 0; }
+.card__text { font-size: 19px; color: var(--cream); white-space: normal; margin: 6px 0 12px 0; padding: 0; }
+.card__state { font-size: 17px; white-space: normal; margin: 0; padding: 0; }
+.card__state--known { color: #8caba1; }
+.card__state--ready { color: #d8cd84; }
+.card__state--far { color: #ab9b8e; }
 
 .option { flex-direction: row; align-items: center; margin: 0 0 6px 0; }
 .option--last { margin-bottom: 22px; }

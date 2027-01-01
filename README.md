@@ -24,9 +24,10 @@
 | 1-6, tekerlek | eşya seç | eşya seç |
 | Sol tık | ye, iç, arkadaşına ver | ye, iç |
 | G / B | eşyayı at / çantayı bırak | camdan at |
-| Boşluk | zıpla | el freni |
+| Boşluk | zıpla, basılı tutunca daha yükseğe; kasaya doğru yürürken kasaya çık | el freni |
 | F | | motoru çalıştır, durdur |
 | Shift / R | koş | R: kamyonu düzelt |
+| Tab | ustalık haritası | ustalık haritası |
 
 **Gamepad** takılıysa kendiliğinden çalışır, ekrandaki tuş adları da ona göre değişir (Xbox adlarıyla):
 
@@ -38,9 +39,11 @@
 | A / Y | zıpla / | el freni / motor |
 | B, LB RB | kullan, eşya seç | kullan, eşya seç |
 | Yön tuşları | aşağı: eşyayı at, sol: çantayı bırak | aşağı: camdan at, yukarı: arabayı düzelt |
-| Start | menü | menü |
+| Start / Görünüm | menü / ustalık haritası | menü / ustalık haritası |
 
-Binmek: kapıya E, koltuğa E, kapıya tekrar E. İnmek: kapıya E, açık boşluğa bakıp E. Kabinde iki koltuk var, ötekiler arkadan kasaya çıkar.
+Binmek: kapıya E, koltuğa E, kapıya tekrar E. İnmek: kapıya E, açık boşluğa bakıp E. Kabinde iki koltuk var, ötekiler kasaya biner.
+
+Kasaya çıkmak: yanından ya da arkasından kasaya doğru yürürken zıpla. Ellerinde yük varken yalnızca açık kapaktan çıkılır. İnmek: ellerin boşken kenara ya da kapalı kapağa doğru yürürken zıpla, üstünden aşağı atlarsın. Kapak açıkken arkadan yürüyerek de inersin.
 
 | Tuş | Kasada |
 |---|---|
@@ -48,13 +51,66 @@ Binmek: kapıya E, koltuğa E, kapıya tekrar E. İnmek: kapıya E, açık boşl
 | Sol tık | yükü kaldır |
 | Fare, R, E | elinde yük varken: yerini seç, çevir (fare tekerleği ya da gamepad'de LB RB de olur), koy |
 | F | kayışla bağla, gevşeyen kayışı sık, çöz |
-| E (arkada) | aşağı bakınca kapağı aç kapat, dışarı bakınca in |
+| E (arkada) | kapağı aç, kapat |
+| Boşluk | zıpla; kenara doğru yürürken üstünden aşağı atla |
+
+## Ticaret
+
+Para nakittir ve ekranda yazmaz: elde duran bir destedir, üstündeki kuşakta kaç lira olduğu yazar, para arttıkça deste kalınlaşır. Yolculuğun başında kamyonun arkasında 100 lira durur. Cepte bir yer tutar, atılabilir, düşebilir, arkadaşa verilebilir; iki deste bir araya gelince birleşir. Alışverişi cebinde parası olan yapar, satınca para satanın eline geçer. Cepleri doluysa tezgâhta kalır.
+
+Para kazanmanın iki yolu var:
+
+- **Al, sat:** her yer bazı malları ucuza satar, bazılarına iyi para verir. Malı al, başka yere götür, tezgâhta sat. Ne kadar sağlam gelirse o kadar para eder. Aldığın yere geri verirsen paranın bir kısmını alırsın.
+- **Emanet:** panodaki ilanlardan iş al. Mal başkasınındır, para istemez, ücreti azdır. Mallar panonun önündeki yükleme yerinde belirir, üstlerinde etiket olur. Her parçanın ücreti teslim edince ödenir. Panodaki ilanda E'yi basılı tutarsan işten vazgeçersin.
+
+| Yer | Ne satar | Neye iyi para verir |
+|---|---|---|
+| Köy | karpuz, yumurta | buzdolabı |
+| Benzinlik | buzdolabı, yemek, alet, yakıt | karpuz, yumurta |
+| Kasaba | buzdolabı (en ucuzu) | karpuz, yumurta |
+| Çiftlik | karpuz (en ucuzu), yumurta | buzdolabı |
+| Yayla | hiçbir şey | hepsine iyi para verir ama yolu dik ve bozuktur |
+
+**Pano** fiyatları gösterir: **AL** senin ödeyeceğin, **SAT** senin alacağın, **EN İYİ YER** o malın şu sıra en çok nerede para ettiği. Son sütun biraz eskidir ve yuvarlanmıştır.
+
+- Fiyatlar 80 saniyede bir değişir. Pano yükseleni ve düşeni okla gösterir.
+- Aynı maldan art arda satınca fiyatı düşer, birkaç dakikada toparlanır. Karışık yük daha çok kazandırır.
+- Benzin, yemek ve alet de paralıdır. Para yetmezse eksiği **veresiye** yazılır, yani kimse yolda kalmaz. Borç panonun altında yazar ve sonraki satıştan kendiliğinden düşer. Satılık mal yalnızca peşin alınır.
+
+Emanetin ücreti yol uzadıkça artar. Hangi yerin neye ne verdiği `Trade.cs` içindeki `Places` listesidir. Fiyatların davranışı `Trade.cs`, ilanlar `Freight.cs`, malların ve eşyaların fiyatı `Items.cs` içindedir.
+
+## Ustalıklar
+
+Yaptığın işte ustalaşırsın. **Tab** ustalık haritasını açar, Esc menüsünde de düğmesi var. Kamyondan dört yol çıkar, her yol bir dal, her durak bir ustalıktır. Durağın üstüne gelince ne işe yaradığı yazar, parlayan durağa tıklayınca öğrenirsin. Tabeladaki çubuk o dalda ne kadar ilerlediğini, yanındaki sayı kaç ustalık seçebileceğini gösterir. Bir dalda ilerledikçe oradan bir ustalık seçme hakkı kazanırsın. İlk ustalık öbürlerinin yolunu açar.
+
+| Dal | Nasıl ilerler | Ustalıklar |
+|---|---|---|
+| Sürücü | kamyonu sürdükçe, kasada mal varken iki kat | Ağır ayak, Hızlı vites, Yük gözeten, Az yakar, Usta direksiyon |
+| Esnaf | mal sattıkça, emanet teslim ettikçe | Göz kararı, Pazarlık, Kulağı delik, Sıkı satıcı, Sözü geçer |
+| Hamal | yolda yük tuttukça, mal taşıdıkça | Sağlam tutuş, Kuvvetli sırt, Düğüm ustası, Sarsılmaz, Giderken bağlamak |
+| Usta | tamir ettikçe, teker değiştirdikçe, benzin doldurdukça | Eli çabuk, Tutumlu takım, Sağlam lastik, Yama, Motor kulağı |
+
+Sürücü ustalıkları sen direksiyondayken, **Sağlam lastik** ile **Motor kulağı** sen kamyonda olduğun sürece işler. Ötekiler senin yaptığın işi etkiler.
+
+Ustalıklar oyuncunundur, yolculuğun değil: her oyuncunun kendi bilgisayarında `ustalik.json` dosyasında durur ve arkadaşının oyununa da seninle gelir. Etkileri ve ne kadar çabuk ilerlendiği `Skills.cs` dosyasının başındaki sayılardır.
+
+## Harita
+
+Harita 1,6 km × 1,6 km. Beş yer var: köy, benzinlik, kasaba, çiftlik ve ortadaki tepelerde yayla. Ana yol yaklaşık 3 km'lik bir halkadır ve ilk dördünü birbirine bağlar. Yaylaya dar, dik ve bozuk bir dağ yolu çıkar; ortadan geçtiği için kestirmedir. Kavşaklarda yön tabelaları vardır.
+
+Zemin 200 metrelik parçalardır: yaklaşınca yüklenir, uzaklaşınca bırakılır (`Land.cs`). Uzakta tepelerin sade bir hali görünür. Yolların ve yerlerin konumu `ArtSource/land.py` içindedir; değiştirince `world.py` parçaları yeniden yazar.
+
+## Kayıt
+
+Yolculuk, oyunu kuran kişinin bilgisayarında 30 saniyede bir ve çıkarken kendiliğinden kaydedilir. Ana menüde **Yolculuğa devam et** ile sürer. Para, fiyatlar, işler, kamyonun yeri, hasarı, benzini ve içindekiler saklanır. Oyuncuların cebindekiler sonraki açılışta kamyonun arkasında yerde durur. Devrilmiş kamyon yolda, tekerlerinin üstünde başlar. Küçük haritadan kalan kayıtlar köyde başlar; para ve eşyalar durur.
+
+Dosya: `%USERPROFILE%\AppData\LocalLow\DefaultCompany\Foodish\yolculuk.json` (Unity'deki şirket ve ürün adı değişirse klasör de değişir). **Yeni yolculuk** eskisini silmez, `yolculuk_eski.json` adıyla kenara koyar.
 
 ## Yük taşımak
 
-1. Köydeki karpuzu ve yumurtayı ya da benzinlikteki buzdolabını al, kamyonun arkasına götür. Kapağı aç, malın duracağı yere bak, **Kasaya yükle**.
-2. Öteki yere sür. Köy ile benzinlik arasındaki kısa yol kayalarla kapalı, uzun yoldan gidilir.
-3. Malı teslim masasına götür. Para, malın ne kadar sağlam geldiğine göre ortak kasaya girer.
+1. Malı kamyonun arkasına götür. Kapağı aç, malın duracağı yere bak, **Kasaya yükle**.
+2. Malı satacağın yere sür.
+3. Malı tezgâha götür.
 
 - **Yük** frende, virajda ve çukurda kayar. Buzdolabı devrilir. Kapak açıksa mallar yola düşer; durup geri alabilirsin.
 - **Yer seçmek:** saydam önizleme malın tam nereye konacağını gösterir. Yer doluysa kırmızı olur. Başka mala değdirirsen bitişik durur. Mallar üst üste konmaz. Yerden kasanın yarısına kadar uzanılır, daha önü için kasaya çık.
@@ -69,7 +125,7 @@ Binmek: kapıya E, koltuğa E, kapıya tekrar E. İnmek: kapıya E, açık boşl
 - **Arkadan itiş:** virajda gaza yüklenince arka açılır. Direksiyon kaymaya kendiliğinden biraz karşılık verir, gazı bırakmak arabayı toplar. Bu yardım 65 km/sa üstünde azalır.
 - **Yol:** düz bölümlerin arasında çukurlar, tümsekler ve çamurlu su birikintileri vardır.
 - **Çarpma:** herkes duyar ve sarsılır. Sert çarpmada yolcuların elindeki eşya fırlar.
-- **Vites** otomatiktir: 4 ileri, 1 geri. Motor 3.000 devre yaklaşınca vites büyür. Her değişimde şoförün eli vites kolunu öbür yana atar, kol orada kalır; yavaşlarken vites ne kadar düşerse düşsün bunu bir kez yapar. Gaz ve fren tuşa basınca kademeli artar.
+- **Vites** otomatiktir: 4 ileri, 1 geri. Motor 3.000 devre yaklaşınca vites büyür. Her değişimde şoförün eli vites kolunu öbür yana atar, kol orada kalır; sol ayağı da debriyaja basar. Yavaşlarken vites ne kadar düşerse düşsün bunu bir kez yapar. Gaz ve fren tuşa basınca kademeli artar.
 - **Marş:** F'ye bas ya da gaza bas. Motor yaklaşık 1 saniyede çalışır, hasarlıysa daha geç. Sert çarpmada stop eder, şoför inince kapanır.
 - **Gösterge paneli** direksiyonun arkasındadır, ekranda ayrıca hız yazmaz. Soldaki kadran devri (×1000), sağdaki hızı, üstteki küçük kadran benzini gösterir; depo %15'in altına inince pompa işareti yanar. Direksiyondayken çanta ekranda görünmez. Ortadaki küçük kamyon resminde açık kalan kapı, kasa kapağı ve alet dolabı kırmızı yanar.
 - **Kabin süsleri** (tespih, koku, tül, kafası sallanan köpek) kamyonun hareketine göre sallanır. Ayarları `GameBuilder.cs` içinde `Decor` bölümündedir.
@@ -88,10 +144,11 @@ Yolculuğa yedek teker, bidon, kriko ve tamir takımıyla çıkılır. Benzinlik
 
 Sürüş ayarları `Car.cs` (**Feel**, **Grip**, **Help in a slide**) ve `Engine.cs` içindedir. Değiştirince `Tools/playtest.sh <klasör> drive` hızlanma, fren ve kayma açılarını ölçer.
 
-Esc menüsündeki **Kamera hareketi** ayarı baş hareketini ve sarsıntıyı azaltır ya da kapatır. **Ses** ve gamepad takılıyken **Titreşim** de oradadır.
+Tuşların listesi Esc menüsündedir. Oradaki **Kamera hareketi** ayarı baş hareketini ve sarsıntıyı azaltır ya da kapatır. **Ses** ve gamepad takılıyken **Titreşim** de oradadır.
 
 ## Hayatta kalmak
 
+- **Tokluk ve su** ekranda iki küçük resimdir: but ve damla. Azaldıkça yukarıdan boşalır, azalınca belirginleşir. Tuvalet kâğıdı resmi yalnızca sıkışınca çıkar.
 - **Tokluk ve su** azalır. Biri biterse bayılırsın. Arkadaşın **ilk yardım çantasıyla** 90 saniye içinde kaldırabilir. Kimse gelmezse ölürsün: eşyaların olduğun yerde kalır, benzinlikte uyanırsın. Ayakta kimse yoksa bu 8 saniye sürer.
 - **Tuvalet** yedikçe ve içtikçe dolar. Benzinlikteki WC'yi ya da bir çalıyı kullan. Çalıda tuvalet kâğıdın yoksa veya altına kaçırırsan kötü kokarsın; çeşmede yıkanırsın.
 - **Eşya:** 2 cebin var. Sırt çantası 4 yer daha açar, bırakılınca içindekiler onunla kalır.
@@ -113,27 +170,33 @@ Modellerin rengi köşe renklerindedir; açık-koyu geçişi, kenar parlaması v
 | Dosya | Görevi |
 |---|---|
 | `Player.cs` | yürüme, bakış, E etkileşimi, koltuk |
-| `PlayerBody.cs` | vücut pozu: yürüyüş, oturma, eller direksiyonda ve viteste, sırtta yük, ayaklar pedalda |
+| `PlayerBody.cs` | vücut pozu: yürüyüş, oturma, eller direksiyonda ve viteste, sırtta yük, ayaklar pedalda ve debriyajda |
 | `Car.cs` | kapılar, araba fiziği ve sürüş ayarları (Inspector'da "Feel", "Grip") |
 | `Engine.cs` | motor devri, tork ve otomatik vites |
 | `CabDecor.cs` | kabinde sallanan süsler |
 | `CarCargo.cs` | kasadaki yük: kayma, devrilme, düşme, kayışlar |
 | `BedRider.cs` | kasada yürümek, yükü tutmak, koymak, bağlamak |
-| `Trade.cs` | ortak para ve teslim |
+| `Trade.cs` | fiyatlar, alış ve satış, veresiye |
+| `Freight.cs` | panodaki ilanlar, emanet mallar |
+| `Board.cs` | panonun yazıları |
+| `Skills.cs`, `SkillBook.cs` | ustalıklar, etkileri ve kaydı; harita ekranı |
+| `SaveGame.cs` | yolculuğu kaydetmek ve sürdürmek |
 | `CarLoad.cs` | yolcuların, eşyaların ve benzinin ağırlığı, ağırlık merkezi |
 | `CarEffects.cs` | motor, marş, lastik, tümsek ve çarpma sesi, toz, egzoz, su sıçraması |
 | `GameInput.cs`, `Rumble.cs` | klavye, fare ve gamepad; gamepad titreşimi |
 | `CarCrash.cs` | çarpmanın şiddeti, elden fırlayan ve dolaptan düşen eşyalar |
 | `CarDamage.cs` | motor, direksiyon, lastik ve kaporta hasarı, duman |
+| `WalkFeel.cs` | yürürken adımla inip kalkan görüş, zıplayınca diz kırma, koşarken genişleyen görüş |
 | `CameraFeel.cs` | arabadayken baş hareketi, sarsıntı, hızla genişleyen görüş |
 | `Atmosphere.cs` | vadideki pusun rengi ve yüksekliği |
 | `Options.cs` | oyuncunun ses ve kamera ayarı |
-| `RoadPath.cs` | yolun ve su birikintilerinin yeri, zeminin ne kadar gevşek olduğu |
+| `Land.cs` | haritanın parçaları: yükleme, bırakma, ağaçlar, çim |
+| `RoadPath.cs` | yolların ve su birikintilerinin yeri, zeminin ne kadar gevşek olduğu |
 | `CarSync.cs` | arabanın hareketini, pedalları ve motor devrini yolculara akıcı biçimde aktarır |
 | `Item.cs`, `Items.cs` | eşyanın nerede olduğu, düşmesi; eşya türleri ve değerleri |
 | `Inventory.cs` | cepler, çanta, alma, atma, kullanma |
 | `Needs.cs` | açlık, susuzluk, tuvalet, bayılma |
-| `Station.cs` | benzinliğin rafları ve başlangıç eşyaları |
+| `Station.cs` | yerlerin rafları ve tezgâhları, başlangıç eşyaları |
 | `GameSession.cs` | oyun kurma, katılma, 4 kişi sınırı |
 | `SteamRoom.cs` | Steam bağlantısı, oda, davet, arkadaş listesi |
 | `SteamTransport.cs` | Netcode paketlerini Steam üzerinden taşır |
@@ -160,19 +223,25 @@ blender -b -P ArtSource/truck.py
 
 Sonra Unity'de **Yola Çık > Sahneyi ve prefabları yeniden oluştur**. Bu komut `Drive.unity` sahnesinin ve `Prefabs/` klasörünün üzerine yazar.
 
+Yakından bakılan modeller (kamyon, binalar, eşyalar) `finer()` ile daha yuvarlak ve ayrıntılı üretilir. Arazi ve ağaçlar bilerek sade bırakılır. Cıvata, perçin, taş duvar ve kiremit gibi ortak parçalar `lib.py`; çatı, pencere, kapı, tezgâh ve tabela gibi bina parçaları `build.py` içindedir. Yerleşimler `village.py`, `station.py`, `town.py`, `farm.py`, `pasture.py`; yol kenarındaki evler `houses.py` ile üretilir.
+
+Ustalık haritasının ikonlarını, şekillerini ve kâğıdını `node ArtSource/skillmap.js` çizer (Edge ya da Chrome ister). Sonra `Tools/unity.sh BuildAll` çalıştırılır. Durakların yerleri `SkillBook.cs` dosyasının başındadır.
+
 Yüzey dokularını `ArtSource/textures.py` üretir. Bir parçanın yüzeyi malzeme adının sonuna yazılır: `cream@ceramic`. Yüzeylerin listesi `ArtSource/lib.py` içindeki `SURFACES`.
 
-Uzaktaki modelleri Unity kendisi sadeleştirir (Mesh LOD), çimler 95 metreden sonra çizilmez. İkisi de `GameBuilder.cs` içinde ayarlıdır.
+Yıpranmış kenarları ve kiri de Blender hesaplar, modelin ikinci doku koordinatına yazar; `Stylized.hlsl` boyar. Ne kadar kirli olacağı her betiğin `style(dirt=...)` değeridir, hangi yüzeyin ne kadar yıprandığı `lib.py` içindeki `WEARS` ve `SOILS`.
 
-Karakterin paytak yürüyüşü `PlayerBody.cs` içindeki **Tip**, **Shift** ve **Belly** değerleridir. **ViewFollows** oyuncunun kendi görüşünün ne kadar sallandığını belirler.
+Uzaktaki modelleri Unity kendisi sadeleştirir (Mesh LOD), binaların ince parçaları 140, çimler 95 metreden sonra çizilmez. Sadeleştirmenin nerede duracağı `ModelLods.cs` içindedir, yoksa küçük parçalar (yumurtalar gibi) uzaktan kaybolur.
+
+Karakterin paytak yürüyüşü `PlayerBody.cs` içindeki **Tip**, **Shift** ve **Belly** değerleridir. Oyuncunun kendi görüşünün adımlarla ne kadar sallandığı `WalkFeel.cs` içindedir, Esc menüsündeki **Kamera hareketi** onu da azaltır.
 
 Sesleri `ArtSource/sounds.py` aynı şekilde üretir. Gerçek kayıt kullanmak için `Art/Sounds` içindeki WAV dosyasını değiştir; motor kaydının devrini `GameBuilder.cs` içindeki `CarSounds` satırına yaz.
 
-Yolun çukurları, tümsekleri ve suları `ArtSource/world.py` içindeki "road surface" bölümündedir.
+Yolun çukurları, tümsekleri ve suları `ArtSource/land.py` içindedir.
 
 ## Test
 
 `Tools/unity.sh BuildTest`, ardından `Tools/playtest.sh <klasör>` (4 kişi) veya `Tools/playtest.sh <klasör> solo`.
-`drive` sürüşü ölçer: vites, tutunma, kayma, ses. `road` bozuk yolu, kamera hareketini ve iki kişiyle çarpmayı dener. `feel` marşı, dolu arabayı ve sanal bir gamepad'i dener. `car` koltuklardan görüşü, alet dolabını, teker değişimini ve motor tamirini dener. `bed` yüklemeyi, tutmayı, bağlamayı, üç hızda yükün halini ve başka bilgisayardaki birinin tutmasını dener. `hands` bunun kısasıdır: şoförün elleri, vites, gösterge paneli, sallanan süsler, sırtta buzdolabı ve yer seçmek. `goods` eşyaları, benzinliği ve yakıtı, `rescue` iki kişiyle bayılma ve yardımlaşmayı dener.
-`walk` karakterin yürüyüşünü çeker ve görüşün ne kadar sallandığını ölçer. `bench` dört sabit görüntüde bir karenin maliyetini, `sweep` grafik ayarlarının tek tek etkisini ölçer; bu ikisini tek başına çalıştır.
+`drive` sürüşü ölçer: vites, tutunma, kayma, ses. `road` bozuk yolu, kamera hareketini ve iki kişiyle çarpmayı dener. `feel` marşı, dolu arabayı ve sanal bir gamepad'i dener. `car` koltuklardan görüşü, alet dolabını, teker değişimini ve motor tamirini dener. `bed` yüklemeyi, tutmayı, bağlamayı, üç hızda yükün halini ve başka bilgisayardaki birinin tutmasını dener. `hands` bunun kısasıdır: şoförün elleri, vites, gösterge paneli, sallanan süsler, sırtta buzdolabı ve yer seçmek. `trade` fiyatları, alışverişi, emanet işleri, kaydı ve aynı anda iki kişinin alışverişini dener. `land` beş yeri çeker, haritanın parçalarının zamanında gelip gelmediğini ölçer ve yaylaya iki yandan yüklü çıkar. `goods` eşyaları, benzinliği ve yakıtı, `rescue` iki kişiyle bayılma ve yardımlaşmayı dener.
+`walk` karakterin yürüyüşünü çeker ve görüşün ne kadar sallandığını ölçer. `bench` altı sabit görüntüde bir karenin maliyetini, `sweep` grafik ayarlarının tek tek etkisini ölçer; bu ikisini tek başına çalıştır.
 `steam` aynı 4 kişilik testi Steam soketleriyle yapar, `steamroom` gerçek bir Steam odası açıp kapatır (ikisi için Steam açık olmalı).

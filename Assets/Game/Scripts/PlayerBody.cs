@@ -26,6 +26,10 @@ namespace Yol
         public Renderer HeadRenderer;
         public Material[] AccentMaterials;
 
+        /// Short legs take many small steps. Every so many of them make one that is heard and felt; counted here.
+        public float Strides { get; private set; }
+        const int QuickSteps = 3;
+
         public Vector3 HipsBind => hips.Pos;
         /// Of someone standing upright.
         public float EyeHeight => head.Pos.y + EyeFromHead.y;
@@ -119,6 +123,18 @@ namespace Yol
             HeadRenderer.shadowCastingMode = own ? UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly : UnityEngine.Rendering.ShadowCastingMode.On;
         }
 
+        Renderer[] parts;
+        bool outside;
+
+        /// While the own view is on its way into the head it would see a body without one, so then there is only its shadow.
+        public void SeenFromOutside(bool yes)
+        {
+            if (yes == outside) return;
+            outside = yes;
+            parts ??= System.Array.FindAll(GetComponentsInChildren<Renderer>(true), r => r != HeadRenderer && r.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.On);
+            foreach (var r in parts) r.shadowCastingMode = yes ? UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly : UnityEngine.Rendering.ShadowCastingMode.On;
+        }
+
         public void SetColor(int slot)
         {
             foreach (var r in AccentRenderers)
@@ -156,7 +172,7 @@ namespace Yol
         public void GripPose(ItemInfo item, out Vector3 position, out Quaternion rotation)
         {
             Vector3 at = handPos[1] + handFinger[1] * .075f + handPalm[1] * (item.Grip + .022f);
-            Quaternion local = Quaternion.LookRotation(Vector3.ProjectOnPlane(handFinger[1], Vector3.up), Vector3.up) * Quaternion.Euler(-55 * Sip, 0, 0);
+            Quaternion local = Quaternion.LookRotation(Vector3.ProjectOnPlane(handFinger[1], Vector3.up), Vector3.up) * Quaternion.Euler(-55 * Sip - item.Tilt, 0, 0);
             position = transform.TransformPoint(at - local * Vector3.up * item.GripHeight);
             rotation = transform.rotation * local;
         }
@@ -230,6 +246,7 @@ namespace Yol
             air = Mathf.MoveTowards(air, grounded || seated ? 0 : 1, dt * 6);
             float amp = Mathf.Lerp(.12f, .34f, Mathf.InverseLerp(.4f, 5.2f, speed)); // short legs, quick little steps
             phase = Mathf.Repeat(phase + speed / (4 * amp) * dt, 1);
+            Strides = Mathf.Repeat(Strides + speed / (4 * amp) * dt * 2 / QuickSteps, 1000);
 
             // --- torso ---
             float bob = Mathf.Cos(phase * 4 * Mathf.PI) * .018f * moveBlend;
@@ -325,9 +342,16 @@ namespace Yol
                         s = Vector3.Lerp(gas, brake, ctl.z) + new Vector3(0, .035f, -.135f + .02f * Mathf.Max(ctl.y, ctl.z));
                         sr = Quaternion.Euler(Mathf.Lerp(-38, -20, Mathf.Max(ctl.y, ctl.z)), 5, 0);
                     }
-                    else s = hip + new Vector3(-.17f, -.13f, .60f);
+                    else
+                    {
+                        // Resting beside the clutch, and on it while the gear changes.
+                        float on = Mathf.SmoothStep(0, 1, car.Clutch / Car.FootFinds);
+                        s = Vector3.Lerp(hip + new Vector3(-.18f, -.13f, .53f), transform.InverseTransformPoint(car.PedalClutch.position) + new Vector3(0, .035f, -.135f), on);
+                        s.y += Mathf.Sin(on * Mathf.PI) * .05f; // lifted onto it, not dragged
+                        sr = Quaternion.Slerp(sr, Quaternion.Euler(Mathf.Lerp(-36, -18, car.ClutchDown), -4, 0), on);
+                    }
                 }
-                footPos[i] = Vector3.Lerp(footPos[i], s, 1 - Mathf.Exp(-16 * dt));
+                footPos[i] = Vector3.Lerp(footPos[i], s, 1 - Mathf.Exp(-(driver && i == 0 ? 40 : 16) * dt));
                 foot = Vector3.Lerp(foot, seatPose < 1 ? s : footPos[i], seatPose);
                 rot = Quaternion.Slerp(rot, sr, seatPose);
                 pole = Vector3.Slerp(pole, new Vector3(side * (driver ? .42f : .25f), 1, .35f), seatPose);

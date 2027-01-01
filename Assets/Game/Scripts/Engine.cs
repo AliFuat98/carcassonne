@@ -20,6 +20,9 @@ namespace Yol
         [Tooltip("Slowing torque with the foot off the gas, Nm at the crankshaft")]
         public float Braking = 21;
 
+        /// Share of ShiftSeconds this driver needs.
+        public float ShiftGap { get; set; } = 1;
+
         /// -1 reverse, 1 and up forward.
         public int Gear { get; private set; } = 1;
         public float Rpm { get; private set; }
@@ -73,7 +76,7 @@ namespace Yol
             }
 
             float ratio = Ratio(Gear);
-            bool shifting = sinceShift < ShiftSeconds;
+            bool shifting = sinceShift < ShiftSeconds * ShiftGap;
             // Below idle speed the clutch slips and lets the engine rev up a little.
             float wheels = (shifting ? roadRpm : wheelRpm) * ratio;
             float target = running ? Mathf.Max(wheels, Idle + flare * 600 + (shifting ? 0 : throttle * 730)) : state == EngineState.Cranking ? StarterRpm : 0;

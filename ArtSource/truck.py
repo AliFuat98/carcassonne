@@ -6,8 +6,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import *
 
 reset()
+finer()
 PAINT, ROOF, DARKTRIM, METAL, INNER = "rust", "cream", "plum:-1", "stone", "sand"
-style(.3, 2.5, .4, rust="paint", cream="paint", plum="rubber", stone="metal", sand="fabric", terra="leather", wine="leather", ink="rubber",
+style(.3, 2.5, .4, dirt=.9, rust="paint", cream="paint", plum="rubber", stone="metal", sand="fabric", terra="leather", wine="leather", ink="rubber",
       gold="metal", taupe="metal", sage="ceramic", teal="paint", ochre="wood", umber="wood", olive="paint", moss="paint")
 
 R = WHEEL_R
@@ -38,7 +39,7 @@ def taper(ob):
 # --- cab ---------------------------------------------------------------------------------------
 SIDE = [(C0, CB), (C1, CB), (C1, 2.34), (C1 - .10, CT), (-1.40, CT), (-1.54, 2.37), (-1.79, BELT + .03), (C0, BELT - .06)]
 IN = [(C0 + .06, FLOOR), (C1 - .06, FLOOR), (C1 - .06, 2.33), (C1 - .13, CT - .06), (-1.38, CT - .06), (-1.49, 2.34), (-1.73, BELT + .03), (C0 + .06, BELT - .06)]
-shell = bevel(prism("shell", SIDE, -CX, CX, PAINT), .05, 3, 25)
+shell = bevel(prism("shell", SIDE, -CX, CX, PAINT), .055, 6, 25)
 boolean(shell, prism("cavity", IN, -CX + .06, CX - .06, INNER))
 DOOR = [(-1.73, .84), (-.48, .84), (-.48, 2.30), (-1.45, 2.30), (-1.73, BELT + .01)]
 WIN = [(-1.60, BELT + .06), (-.59, BELT + .06), (-.59, 2.21), (-1.41, 2.21)]
@@ -63,12 +64,13 @@ for s in (-1, 1):
 boolean(shell, prism("ws", WS, -2.0, -1.2, DARKTRIM, "Y"))
 boolean(shell, prism("bw", BW, -.6, -.2, DARKTRIM, "Y"))
 doors = []
+SKIN = CX - .062                            # just inside of the wall, so the floor stays with the cab
 for s in (1, -1):
     d = copy(shell, "door")
-    boolean(d, prism("dc", inset(DOOR, .004), *sorted((s * .6, s * 1.2)), PAINT + ":-1"), "INTERSECT")
+    boolean(d, prism("dc", inset(DOOR, .004), *sorted((s * SKIN, s * 1.2)), PAINT + ":-1"), "INTERSECT")
     doors.append(d)
 for s in (1, -1):
-    boolean(shell, prism("dc", inset(DOOR, -.002), *sorted((s * .6, s * 1.2)), PAINT + ":-2"))
+    boolean(shell, prism("dc", inset(DOOR, -.002), *sorted((s * SKIN, s * 1.2)), PAINT + ":-2"))
 
 
 def two_tone(ob):
@@ -118,6 +120,9 @@ for i, s in enumerate((1, -1)):
              # a painted flower on the door
              cyl("ring", (s * (CX + .004), -1.10, 1.20), .20, .012, "cream:1@paint", "X", 28), cyl("ring2", (s * (CX + .008), -1.10, 1.20), .175, .012, "teal", "X", 28),
              cyl("eye", (s * (CX + .018), -1.10, 1.20), .034, .012, "gold:1@paint", "X", 12),
+             cyl("lockr", (s * (CX + .006), y1 - .15, 1.385), .016, .014, METAL, "X", 18, .003), box("lockk", (s * (CX + .0135), y1 - .15, 1.385), (.002, .003, .014), "ink"),
+             box("press", (s * (CX + .001), (y0 + y1) / 2, 1.515), (.010, y1 - y0 - .16, .014), PAINT + ":-1", .004, 1), box("press", (s * (CX + .001), (y0 + y1) / 2, .905), (.010, y1 - y0 - .16, .014), PAINT + ":-1", .004, 1),
+             tube("winr", [(s * (CX - .066), y, z) for y, z in inset(WIN, -.02)] + [(s * (CX - .066), *inset(WIN, -.02)[0])], .010, "ink", 6, bend=False),
              # inside
              box("card", (s * (CX - .070), (y0 + y1) / 2, 1.28), (.016, y1 - y0 - .12, .52), "terra:-1", .006, 1),
              box("arm", (s * (CX - .105), (y0 + y1) / 2 + .06, 1.37), (.07, .34, .05), "plum", .018, 2),
@@ -126,11 +131,17 @@ for i, s in enumerate((1, -1)):
     for k in range(6):
         a = k * math.pi / 3
         parts.append(blob("petal", (s * (CX + .016), -1.10 + .088 * math.cos(a), 1.20 + .088 * math.sin(a)), (.007, .047, .047), ("rust:1", "cream:2")[k % 2] + "@paint", 2))
+    for k in range(6):  # quilted below the arm rest
+        parts.append(box("quilt", (s * (CX - .079), y0 + .17 + k * .175, 1.13), (.010, .150, .17), "terra", .0045, 2))
+    for y, z in ((y0 + .10, 1.05), (y1 - .10, 1.05), (y0 + .10, 1.51), (y1 - .10, 1.51)):
+        parts.append(blob("stud", (s * (CX - .080), y, z), (.004, .008, .008), METAL, 1))
     for z in (1.02, 1.72):  # hinges
-        parts.append(cyl("hinge", (s * (side_x(z) + .03), y0 + .01, z), .016, .09, METAL, "Z", 8))
+        parts += [cyl("hinge", (s * (side_x(z) + .03), y0 + .01, z), .016, .09, METAL, "Z", 14, .003), box("hplate", (s * (side_x(z) + .020), y0 + .055, z), (.008, .075, .062), METAL, .003, 1)]
+        parts += rivets((s * (side_x(z) + .026), y0 + .05, z - .018), (s * (side_x(z) + .026), y0 + .05, z + .018), 2, .006, METAL)
     if s:  # mirror on an arm
         parts += [tube("ma", [(s * .90, y0 + .06, 1.66), (s * 1.10, y0 - .02, 1.72), (s * 1.12, y0 - .02, 1.80)], .012, METAL, 6),
-                  box("mb", (s * 1.12, y0 - .02, 1.90), (.15, .045, .24), "ink", .02, 2), box("mg", (s * 1.12, y0 + .005, 1.90), (.125, .006, .21), "sage:3", .002, 1)]
+                  tube("ma2", [(s * .885, y0 + .05, 2.02), (s * 1.02, y0 - .01, 2.03), (s * 1.10, y0 - .02, 1.99)], .008, METAL, 6),
+                  box("mb", (s * 1.12, y0 - .02, 1.90), (.15, .045, .24), "ink", .02, 3), box("mr", (s * 1.12, y0 + .002, 1.90), (.142, .010, .228), METAL, .004, 1), box("mg", (s * 1.12, y0 + .005, 1.90), (.125, .006, .21), "sage:3", .002, 1)]
     hinge = (s * .86, y0 + .005, 1.30)
     door = join(f"Door_{i}", parts, hinge)
     finish(door)
@@ -141,6 +152,22 @@ for i, s in enumerate((1, -1)):
 glass = [quad([(x * (1 - max(0, z - BELT) * .13), -1.785 + (z - BELT - .03) * (.25 / .72) + .01, z) for x, z in inset(WS, -.015)]),
          quad([(x * (1 - max(0, z - BELT) * .13), C1 - .03, z) for x, z in inset(BW, -.015)])]
 finish(join("BodyGlass", glass))
+
+
+def lean(x, z, off):
+    return x * (1 - max(0, z - BELT) * .13), -1.785 + (z - BELT - .03) * (.25 / .72) + off, z
+
+
+def around(poly, at, n=6):
+    ring = [at(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for a, b in zip(poly, poly[1:] + poly[:1]) for t in np.linspace(0, 1, n)[:-1]]
+    return ring + ring[:1]
+
+
+add(tube("seal", around(inset(WS, -.008), lambda x, z: lean(x, z, -.022)), .013, "ink", 8))
+add(tube("sealc", around(inset(WS, -.024), lambda x, z: lean(x, z, -.028)), .006, METAL, 6))
+add(tube("sealb", around(inset(BW, -.008), lambda x, z: (x * (1 - max(0, z - BELT) * .13), C1 + .004, z)), .012, "ink", 8))
+for x in (-.50, -.25, 0, .25, .50):  # little lamps on the visor
+    add(blob("visl", (x, -1.80, 2.300), (.026, .018, .014), "gold:1@ceramic", 2))
 
 # roof: a visor over the windscreen and a painted board above it
 add(prism("visor", [(-1.50, 2.36), (-1.80, 2.27), (-1.80, 2.29), (-1.47, 2.40)], -.80, .80, "teal"))
@@ -171,12 +198,29 @@ NOSE = -3.22
 def section(y, w, z0, z1, crown):
     """Cross section of the bonnet: a soft arch."""
     pts = [(w, z0), (w, z1 - .20)]
-    pts += [(w * math.cos(a) ** .6, z1 - .20 + .20 * math.sin(a) ** .8 + crown * math.sin(a) ** 6) for a in np.linspace(.12, math.pi / 2, 8)]
+    pts += [(w * math.cos(a) ** .6, z1 - .20 + .20 * math.sin(a) ** .8 + crown * math.sin(a) ** 6) for a in np.linspace(.08, math.pi / 2, 14)]
     pts = pts + [(-x, z) for x, z in reversed(pts[:-1])]
     return [(x, y, z) for x, z in pts]
 
 
-bonnet = loft("bonnet", [section(NOSE, .42, .80, 1.46, .02), section(NOSE + .10, .46, .78, 1.51, .03), section(-2.5, .53, .78, 1.57, .03), section(C0 + .02, .62, .78, 1.61, .03)], PAINT)
+shape = [(NOSE, .42, .80, 1.46, .02), (NOSE + .015, .435, .79, 1.478, .024), (NOSE + .045, .449, .784, 1.496, .028), (NOSE + .10, .46, .78, 1.51, .03), (-2.82, .496, .78, 1.543, .03), (-2.5, .53, .78, 1.57, .03), (-2.16, .574, .78, 1.592, .03), (C0 + .02, .62, .78, 1.61, .03)]
+bonnet = loft("bonnet", [section(*q) for q in shape], PAINT)
+
+
+def hood(y, up, out=.004):
+    """A point on the bonnet, up of the way over its arch."""
+    q = [np.interp(y, [k[0] for k in shape], [k[i] for k in shape]) for i in range(1, 5)]
+    pts = np.array([(x, z) for x, _, z in section(y, *q)])[:16]
+    run = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))]) / np.hypot(*np.diff(pts, axis=0).T).sum()
+    return np.interp(up, run, pts[:, 0]) + out, np.interp(up, run, pts[:, 1])
+
+
+for s in (-1, 1):  # where the lid ends, and a painted line along it
+    for up, r, key in ((.50, .006, PAINT + ":-3"), (.46, .009, "gold")):
+        add(tube("seam", [(s * hood(y, up)[0], y, hood(y, up)[1]) for y in np.linspace(NOSE + .06, C0 - .02, 14)], r, key, 6))
+    for y in (-3.0, -2.45, -1.95):
+        x, z = hood(y, .50, .006)
+        add(box("catch", (s * x, y, z - .035), (.018, .036, .085), METAL, .006, 1))
 add(bonnet)
 add(box("ridge", (0, -2.47, 1.604), (.035, 1.24, .035), "gold", .012, 2, rot=(4.0, 0, 0)))
 for s in (-1, 1):
@@ -186,34 +230,78 @@ for s in (-1, 1):
     add(box("latch", (s * .555, -2.12, 1.33), (.05, .05, .09), METAL, .012, 2))
 add(box("grillef", (0, NOSE - .015, 1.12), (.74, .07, .66), METAL, .03, 2))
 add(box("grille", (0, NOSE - .05, 1.12), (.64, .02, .56), "ink", .01, 1))
-for k in range(9):
-    add(box("bar", (-.28 + k * .07, NOSE - .066, 1.12), (.022, .024, .54), "cream:1@paint", .006, 1))
+for k in range(13):
+    add(box("bar", (-.288 + k * .048, NOSE - .066, 1.12), (.018, .030, .54), "cream:1@paint", .007, 1))
+for z in (.96, 1.12, 1.28):
+    add(box("barh", (0, NOSE - .056, z), (.63, .014, .014), METAL, .004, 1))
+for x in (-.345, .345):
+    for z in (.83, 1.12, 1.41):
+        for b in bolt((x, NOSE - .050, z), .010, METAL, "Y", -1):
+            add(b)
 add(cyl("badge", (0, NOSE - .085, 1.42), .058, .025, "gold", "Y", 18, .008))
+add(cyl("badge2", (0, NOSE - .100, 1.42), .042, .010, "wine@ceramic", "Y", 18, .003))
+add(prism("badge3", [(.030 * (1 if k % 2 == 0 else .42) * math.sin(math.pi * k / 5), 1.42 + .030 * (1 if k % 2 == 0 else .42) * math.cos(math.pi * k / 5)) for k in range(10)], NOSE - .110, NOSE - .100, "gold:1@metal", "Y"))
+add(cyl("rcap", (0, NOSE + .075, 1.548), .032, .03, METAL, "Z", 18, .008))
 
 ARCH = R + .13
 for s in (-1, 1):
     # wing over the front wheel: a rounded strip along the arch
     rings = []
-    for a in np.linspace(math.radians(8), math.radians(168), 15):
+    brim = []
+    for a in np.linspace(math.radians(8), math.radians(168), 30):
         y, z = FRONT - ARCH * math.cos(a) * 1.04, R + .02 + ARCH * math.sin(a)
         ny, nz = -math.cos(a), math.sin(a)
-        rings.append([(s * x, y + ny * h, z + nz * h) for x, h in ((.50, .0), (.50, .045), (.88, .05), (1.02, .035), (1.055, -.02), (1.055, -.05), (1.02, -.02), (.88, .0))])
+        rings.append([(s * x, y + ny * h, z + nz * h) for x, h in ((.50, .0), (.50, .045), (.70, .052), (.86, .051), (.94, .046), (1.00, .034), (1.040, .012), (1.055, -.018), (1.057, -.05), (1.045, -.05), (1.02, -.01), (.96, .012), (.86, .0))])
+        brim.append((s * 1.053, y - ny * .052, z - nz * .052))
     add(loft("wing", rings, "teal"))
+    add(tube("brim", brim, .011, "teal:-1", 8))
+    for a in (30, 62, 94, 126):  # bolted to the bonnet
+        a = math.radians(a)
+        for b in bolt((s * .56, FRONT - (ARCH + .050) * math.cos(a) * 1.04, R + .02 + (ARCH + .050) * math.sin(a)), .010, METAL):
+            add(b)
     add(prism("inner", [(FRONT + .54 * math.cos(a), max(.62, R + .54 * math.sin(a))) for a in np.linspace(0, math.pi, 14)], *sorted((s * .50, s * .52)), "plum"))
-    # headlamps on the wings
-    add(cyl("lampb", (s * .70, -3.10, 1.13), .125, .20, "teal", "Y", 24, .03, r2=.09))
-    add(cyl("lampr", (s * .70, -3.205, 1.13), .135, .035, METAL, "Y", 24, .010))
-    add(cyl("lamp", (s * .70, -3.222, 1.13), .112, .03, "!Glow", "Y", 24, .010))
-    add(cyl("ind", (s * .97, -2.96, .93), .045, .06, "gold:1", "Y", 14, .012))
+    # headlamps: each sits in a housing that grows out of the wing, tied to the radiator by a bar
+    LY, LZ = -3.055, 1.115
+    pod = []
+    for y, w, top, low in ((LY, .133, .133, -.133), (LY + .030, .134, .134, -.150), (LY + .065, .134, .134, -.215), (LY + .100, .133, .132, -.300), (LY + .160, .130, .126, -.300),
+                           (LY + .240, .121, .112, -.280), (LY + .320, .106, .090, -.240), (LY + .400, .084, .060, -.190), (LY + .470, .056, .018, -.160), (LY + .540, .028, -.030, -.140), (LY + .580, .008, -.065, -.120)):
+        c = min(0, top - .04)
+        pod.append([(w * math.cos(q), y, c + (top - c if math.sin(q) > 0 else c - low) * math.sin(q)) for q in np.linspace(0, 2 * math.pi, 37)[:-1]])
+    add(place(loft("lampb", pod, "teal"), (s * .70, 0, LZ)))
+    add(revolve("lampr", [(.034, .112), (.034, .140), (.018, .143), (.002, .137), (-.006, .124), (.000, .110)], METAL, 30, "X"))
+    body[-1].data.transform(Matrix.Rotation(math.radians(90), 4, "Z"))  # its axis from X to Y
+    place(body[-1], (s * .70, LY - .034, LZ))
+    add(blob("lamp", (s * .70, LY - .016, LZ), (.113, .030, .113), "!Glow", 3))
+    for q in (90, 210, 330):
+        add(cyl("lscrew", (s * .70 + .130 * math.cos(math.radians(q)), LY - .040, LZ + .130 * math.sin(math.radians(q))), .006, .006, METAL, "Y", 8))
+    add(tube("lbar", [(s * .40, LY + .085, LZ), (s * .62, LY + .085, LZ)], .024, METAL, 14))
+    add(cyl("lbarf", (s * .468, LY + .085, LZ), .046, .022, METAL, "X", 18, .006))
+    add(cyl("lbarg", (s * .572, LY + .085, LZ), .040, .022, METAL, "X", 18, .006))
+    add(cyl("indb", (s * .97, -2.945, .93), .050, .05, METAL, "Y", 18, .008))
+    add(blob("ind", (s * .97, -2.972, .93), (.043, .030, .043), "gold:1", 2))
     # running board
     add(box("step", (s * .90, -1.10, .55), (.34, 1.42, .05), "ink", .012, 1))
     add(box("steplip", (s * 1.068, -1.10, .55), (.014, 1.42, .062), METAL, .004, 1))
+    for k in range(7):  # ribs against slipping
+        add(box("steprib", (s * (.785 + k * .040), -1.10, .578), (.016, 1.34, .008), "ink:-1", .003, 1))
+    for y in (-1.6, -.6):
+        for b in bolt((s * .74, y, .582), .011, METAL):
+            add(b)
     add(prism("stepf", [(-1.80, .55), (-1.90, .72), (-1.92, .70), (-1.84, .52)], *sorted((s * .72, s * 1.05)), "teal"))
     for y in (-1.6, -.6):
         add(box("hang", (s * .70, y, .68), (.06, .05, .26), "ink"))
+    # rain gutter along the roof, a seam down the back corner
+    add(tube("gutter", [(s * (side_x(z) + .024), y, z) for y, z in ((-1.76, BELT + .12), (-1.52, 2.32), (-1.42, 2.372), (-1.10, 2.378), (-.50, 2.378), (-.40, 2.35))], .010, ROOF + ":-1", 8))
+    add(box("gutter2", (s * (CX + .002), -.415, 1.22), (.008, .012, .76), PAINT + ":-1", .003, 1))
     # wipers
     add(tube("wiper", [(s * .20 - .08, -1.80, BELT + .02), (s * .20 + .10, -1.775, BELT + .10), (s * .20 + .30, -1.75, BELT + .13)], .008, "ink", 5))
-add(box("bumper", (0, -3.42, .66), (1.96, .10, .20), METAL, .04, 2))
+add(box("bumper", (0, -3.42, .66), (1.96, .10, .20), METAL, .04, 3))
+for s in (-1, 1):
+    add(cyl("bend", (s * .98, -3.40, .66), .045, .19, METAL, "Z", 18, .02))
+    for z in (.615, .705):
+        for b in bolt((s * .72, -3.470, z), .013, METAL, "Y", -1):
+            add(b)
+    add(tube("hook", [(s * .30, -3.40, .555), (s * .30, -3.50, .545), (s * .30, -3.545, .575), (s * .30, -3.52, .610)], .014, "ink", 8))
 add(box("bumper2", (0, -3.475, .66), (1.80, .02, .06), PAINT, .008, 1))
 for x in (-.42, .42):
     add(box("horn", (x, -3.30, .68), (.10, .22, .12), "ink"))
@@ -223,24 +311,61 @@ add(box("plateF", (0, -3.492, .66), (.46, .012, .11), "cream:2@paint", .004, 1))
 # --- frame ------------------------------------------------------------------------------------------
 for s in (-1, 1):
     add(box("rail", (s * .40, .17, .74), (.09, 6.9, .16), "ink", .012, 1))
-    add(box("leafR", (s * .58, REAR, .56), (.08, 1.15, .05), "ink", .01, 1))
-    add(box("leafR2", (s * .58, REAR, .52), (.08, .75, .05), "ink", .01, 1))
-    add(box("leafF", (s * .56, FRONT, .56), (.07, 1.0, .07), "ink", .01, 1))
+    for lip in (.665, .815):  # a channel, not a beam
+        add(box("flange", (s * .425, .17, lip), (.10, 6.9, .014), "ink:-1", .004, 1))
+    for r in rivets((s * .447, -2.9, .74), (s * .447, 3.4, .74), 26, .011, "ink:-1", (.5, 1, 1)):
+        add(r)
+    for x, y0, long, n in ((.58, REAR, 1.15, 6), (.56, FRONT, 1.02, 5)):  # leaf springs, bent, one shorter than the other
+        for k in range(n):
+            half, z = long / 2 * (1 - k * .145), .600 - k * .021
+            line = [(y0 + half * t, z - .075 * (1 - t * t) * (half / long * 2) ** 2) for t in np.linspace(-1, 1, 11)]
+            add(prism("leaf", [(y, z_ + .008) for y, z_ in line] + [(y, z_ - .008) for y, z_ in reversed(line)], *sorted((s * (x - .035), s * (x + .035))), "ink" if k % 2 else "ink:1"))
+        for e in (-1, 1):
+            add(cyl("eye", (s * x, y0 + e * long / 2, .606), .026, .09, "ink", "X", 14, .004))
+            add(box("shackle", (s * x, y0 + e * (long / 2 + .005), .650), (.10, .035, .10), "ink", .008, 1))
+            add(tube("ubolt", [(s * (x - .043), y0 + e * .055, .40), (s * (x - .043), y0 + e * .055, .62), (s * (x + .043), y0 + e * .055, .62), (s * (x + .043), y0 + e * .055, .40)], .009, METAL, 6))
+        add(tube("shock", [(s * (x - .10), y0 + .16, .44), (s * (x - .13), y0 + .27, .62)], .028, "teal:-1", 10))
+        add(tube("shock2", [(s * (x - .13), y0 + .27, .62), (s * (x - .145), y0 + .33, .73)], .014, METAL, 8))
 for y in (-2.9, -1.2, .1, 1.3, 2.6, 3.5):
     add(box("cross", (0, y, .74), (.80, .08, .12), "ink", .01, 1))
 for y in (FRONT, REAR):
     add(cyl("axle", (0, y, R), .06, 1.5, "ink", "X", 12))
 add(blob("diff", (0, REAR, R), (.20, .19, .19), "ink", 3))
 add(tube("shaft", [(0, -1.5, .66), (0, REAR - .15, .46)], .04, "taupe:-1", 10))
+for y, z in ((-1.42, .653), (.45, .550), (REAR - .20, .464)):  # joints
+    add(cyl("joint", (0, y, z), .062, .07, "ink", "Y", 16, .012))
+add(cyl("diffc", (0, REAR + .17, R), .13, .05, "ink:1", "Y", 20, .015))
+for k in range(8):
+    q = math.pi * k / 4
+    for b in bolt((.108 * math.cos(q), REAR + .197, R + .108 * math.sin(q)), .010, METAL, "Y"):
+        add(b)
 add(box("sump", (0, -2.3, .66), (.50, .9, .30), "ink", .04, 2))
+add(box("gearbox", (0, -1.68, .66), (.32, .42, .26), "ink:1", .05, 3))
+# air tank and battery box between the wheels on the right, brake pipe along the frame
+add(cyl("air", (-.62, 2.95, .72), .115, .62, "teal:-1", "Y", 24, .035))
+for y in (2.76, 3.14):
+    add(box("airs", (-.62, y, .72), (.240, .030, .240), METAL, .10, 4))
+add(tube("pipe", [(.35, -2.8, .84), (.35, 0, .84), (.33, 1.6, .84), (.20, 1.86, .62)], .007, METAL, 6))
 # fuel tank on the left, behind the cab
-add(box("tank", (.80, .52, .72), (.46, .92, .44), "olive:-1", .07, 3))
+add(box("tank", (.80, .52, .72), (.46, .92, .44), "olive:-1", .07, 4))
 for y in (.22, .82):
-    add(box("tankstrap", (.80, y, .72), (.474, .05, .454), METAL, .07, 3))
+    add(box("tankstrap", (.80, y, .72), (.474, .05, .454), METAL, .07, 4))
+    for b in bolt((1.036, y, .72), .013, METAL, "X"):
+        add(b)
+for y in (.068, .972):  # welded ends
+    add(box("weld", (.80, y, .72), (.468, .012, .448), "olive", .070, 4))
+add(cyl("drain", (.80, .52, .495), .022, .02, METAL, "Z", 12))
 add(tube("filler", [(.94, .52, .88), (1.075, .52, .93)], .045, METAL, 12))
 add(cyl("cap", (1.09, .52, .935), .058, .035, "gold", "X", 16, .008, rot=(0, -20, 0)))
+for k in range(12):  # grip around the cap
+    q = 2 * math.pi * k / 12
+    add(place(box("knurl", (0, .057 * math.cos(q), .057 * math.sin(q)), (.026, .010, .010), "gold:-1", .003, 1), (1.09, .52, .935), (0, -20, 0)))
+add(box("capbar", (1.110, .52, .942), (.014, .080, .020), "gold:1", .005, 1, rot=(0, -20, 0)))
 # exhaust
 add(tube("exhaust", [(-.30, -1.7, .60), (-.30, 2.6, .56), (-.42, 3.3, .52), (-.46, 3.66, .50)], .035, "taupe:-1", 10))
+add(cyl("muffler", (-.30, .95, .575), .095, .72, "taupe", "Y", 24, .025))
+for y in (.66, 1.24):
+    add(cyl("mufflers", (-.30, y, .575), .099, .024, METAL, "Y", 24, .004))
 add(tube("exhausti", [(-.459, 3.64, .5013), (-.4605, 3.665, .4998)], .028, "ink", 10))
 # spare wheels stand between cab and bed
 add(box("sparebar", (0, -.175, .82), (1.96, .26, .05), "ink", .01, 1))
@@ -272,13 +397,31 @@ for s in (-1, 1):
     add(loft("mud", rings, "ink"))
     add(box("flap", (s * .76, REAR + .60, .40), (.52, .02, .34), "ink", .004, 1))
     add(box("lightbox", (s * .80, 3.56, .82), (.42, .08, .16), "ink", .02, 1))
-    add(cyl("tl", (s * .90, 3.605, .82), .055, .03, "!Tail", "Y", 18, .008))
-    add(cyl("tl2", (s * .75, 3.605, .82), .045, .03, "gold:1", "Y", 18, .008))
+    add(blob("tl", (s * .90, 3.606, .82), (.055, .024, .055), "!Tail", 3))
+    add(blob("tl2", (s * .75, 3.606, .82), (.045, .022, .045), "gold:1", 2))
+    for x, r in ((.90, .056), (.75, .046)):  # chrome around each
+        ring = revolve("tlr", [(-.012, r), (-.012, r + .012), (.010, r + .009), (.010, r)], METAL, 20, "X")
+        ring.data.transform(Matrix.Rotation(math.radians(-90), 4, "Z"))
+        add(place(ring, (s * x, 3.606, .82)))
+    add(cyl("refl", (s * .64, 3.604, .82), .030, .012, "rust:1", "Y", 16, .003))
+    for x in (.62, .98):
+        for b in bolt((s * x, 3.602, .765), .009, METAL, "Y"):
+            add(b)
+    for x in (.56, .96):  # the flap hangs from an iron
+        for b in bolt((s * x, REAR + .612, .545), .011, METAL, "Y"):
+            add(b)
+    add(box("flapi", (s * .76, REAR + .604, .545), (.52, .014, .04), METAL, .004, 1))
+    add(box("flapr", (s * .76, REAR + .612, .28), (.40, .006, .035), "cream:1@paint", .002, 1))
 add(box("hitch", (0, 3.60, .74), (1.7, .06, .14), "ink", .01, 1))
 add(box("plateR", (0, 3.64, .74), (.46, .012, .11), "cream:2@paint", .004, 1))
 for s in (-1, 1):  # a step to climb on
     add(tube("ladder", [(s * .26, 3.60, .72), (s * .26, 3.72, .46)], .016, METAL, 6))
 add(box("rung", (0, 3.72, .46), (.60, .09, .035), METAL, .01, 1))
+for k in range(9):
+    add(box("rungt", (-.24 + k * .06, 3.72, .481), (.018, .080, .010), "ink", .003, 1))
+add(cyl("plamp", (0, 3.655, .815), .020, .10, METAL, "X", 14, .005))
+add(cyl("tow", (0, 3.66, .655), .030, .11, "ink", "Y", 14, .008))
+add(tube("towh", [(0, 3.70, .655), (0, 3.77, .655), (0, 3.80, .690), (0, 3.775, .728), (0, 3.735, .722)], .018, "ink", 10))
 
 # --- interior ----------------------------------------------------------------------------------------
 IY, IZ = -.84, .57                          # the saloon's old cockpit, moved up here
@@ -292,7 +435,15 @@ ia(box("dashstrip", (-.14, -.438, .875), (.62, .012, .05), "gold", .005, 1))
 ia(box("glove", (-.42, -.436, .82), (.40, .012, .03), "teal:-1", .004, 1))
 ia(box("radio", (0, -.434, .82), (.22, .03, .08), "ink", .008, 1))
 for x in (-.08, .08):
-    ia(cyl("knob", (x, -.412, .82), .014, .03, METAL, "Y", 10))
+    ia(cyl("knob", (x, -.412, .82), .014, .03, METAL, "Y", 16, .003))
+for k in range(5):
+    ia(box("radiok", (-.036 + k * .018, -.417, .806), (.013, .012, .012), "cream:1@ceramic", .002, 1))
+ia(box("radiod", (0, -.418, .834), (.10, .006, .020), "gold:1@ceramic", .002, 1))
+ia(tube("glovel", [(-.62, -.434, .895), (-.22, -.434, .895), (-.22, -.434, .755), (-.62, -.434, .755), (-.62, -.434, .895)], .004, "teal:-2", 5, bend=False))
+for x in (-.74, .16):  # air vents
+    ia(cyl("vent", (x, -.440, .85), .046, .022, "ink", "Y", 20, .005))
+    for k in range(4):
+        ia(box("ventl", (x, -.428, .826 + k * .016), (.076 - .012 * abs(k - 1.5), .008, .005), METAL))
 SX = .43                                    # seats and wheel sit this far from the middle
 ia(box("binn", (SX, -.475, .995), (.46, .13, .22), "plum:-1", .035, 3))
 ia(box("hoodlip", (SX, -.400, 1.108), (.42, .05, .012), "plum:-2", .005, 2))
@@ -411,6 +562,13 @@ def seat(x, y, w):
              box("cushm", (x, y - .01, .618), (w * .70, .36, .03), "terra:2", .014, 2, rot=(-4, 0, 0)),
              box("back", (x, y + .265, .87), (w, .13, .60), "terra", .05, 3, rot=(-10, 0, 0)),
              box("backm", (x, y + .198, .88), (w * .70, .03, .42), "terra:2", .014, 2, rot=(-10, 0, 0))]
+    for k in range(5):  # sewn into long cushions
+        u = x + (k - 2) * w * .135
+        parts += [box("rib", (u, y - .012, .634), (w * .118, .340, .022), "terra:2", .009, 2, rot=(-4, 0, 0)), box("ribb", (u, y + .182, .882), (w * .118, .022, .390), "terra:2", .009, 2, rot=(-10, 0, 0))]
+    def edge(a, b, r=.045):  # a rounded rectangle
+        return [(cx + r * math.cos(q), cy + r * math.sin(q)) for cx, cy, q0 in ((a - r, b - r, 0), (r - a, b - r, 90), (r - a, r - b, 180), (a - r, r - b, 270)) for q in np.radians(np.linspace(q0, q0 + 90, 4))] + [(a, b - r)]
+    parts.append(place(tube("piping", [(u, v, .070) for u, v in edge(w / 2 - .014, .226)], .006, "wine@leather", 6), (x, y, .535), (-4, 0, 0)))
+    parts.append(place(tube("pipingb", [(u, -.050, v) for u, v in edge(w / 2 - .014, .286)], .006, "wine@leather", 6), (x, y + .265, .87), (-10, 0, 0)))
     return [place(p, (0, 0, -.03)) for p in parts]
 
 
@@ -419,13 +577,28 @@ for x in (SX, -SX):
         ia(p)
     ia(box("seatbox", (x, .06, .44), (.50, .40, .08), "ink"))
 PX = SX - .38
-for x, w in ((.28, .06), (.38, .06), (.49, .05)):
-    ia(box("pedal", (x + PX, -.60, .55), (w, .02, .09), METAL, .006, 1, rot=(28, 0, 0)))
-    ia(tube("ps", [(x + PX, -.61, .57), (x + PX, -.72, .74)], .009, "ink", 6))
+
+
+def pedal(x, w):
+    """A rubber pad on an arm that hangs from under the dash."""
+    ps = [box("pedal", (x + PX, -.60, .55), (w, .02, .09), METAL, .006, 1, rot=(28, 0, 0)), tube("ps", [(x + PX, -.61, .57), (x + PX, -.655, .63), (x + PX, -.72, .74)], .009, "ink", 6)]
+    for k in range(5):
+        ps.append(place(box("pad", (0, .0115, -.032 + k * .016), (w - .006, .006, .009), "ink:-1", .002, 1), (x + PX, -.60, .55), (28, 0, 0)))
+    return ps
+
+
+for x, w in ((.28, .06), (.38, .06)):
+    for o in pedal(x, w):
+        ia(o)
+CLUTCH = Vector((.49 + PX, -.72, .74))      # the clutch goes down with the left foot, so it is an object of its own
+clutch = pedal(.49, .055)
 STICK, KNOB = Vector((0, -.18, .53)), Vector((.055, -.20, .95))
 gear = [tube("gear", [STICK, (0, -.165, .70), (.030, -.175, .85), KNOB - Vector((.004, 0, .02))], [.015, .013, .012, .011], METAL, 8),  # an object of its own: it moves at every gear change
         blob("gknob", KNOB, (.034, .034, .036), "wine:1", 2), cyl("gring", KNOB - Vector((.006, 0, .036)), .016, .010, "gold@metal", "Z", 12)]
-ia(cyl("gboot", (0, -.18, .56), .065, .07, "ink", "Z", 12, 0, .02))
+for k in range(5):
+    ia(cyl("gboot", (0, -.18, .533 + k * .014), .068 - k * .010, .016, "ink", "Z", 14, 0, .060 - k * .010))
+ia(tube("hbrake", [(.13, -.02, .52), (.13, -.10, .60), (.13, -.16, .70)], .011, METAL, 8))
+ia(cyl("hgrip", (.13, -.175, .725), .016, .09, "ink", "Z", 14, .005, rot=(31, 0, 0)))
 SW = Vector((SX, -.235, .985))
 AX = Vector((0, math.cos(math.radians(30)), math.sin(math.radians(30))))
 ia(tube("column", [SW - AX * .02, SW - AX * .36], .028, "ink", 10))
@@ -435,8 +608,9 @@ MOVE = Vector((0, IY, IZ))
 for o in inside:
     place(o, MOVE)
     add(o)
-for o in gear + head + [o for ps in lamps.values() for o in ps]:
+for o in gear + head + clutch + [o for ps in lamps.values() for o in ps]:
     place(o, MOVE)
+finish(join("Clutch", clutch, CLUTCH + MOVE))
 finish(join("DogHead", head, NECK + MOVE))
 for n, ps in lamps.items():
     finish(join(n, ps, DIAL + MOVE))
@@ -571,7 +745,8 @@ def flower(at, r, petals, key, axis, out):
         u, v = r * .66 * math.cos(a), r * .66 * math.sin(a)
         c = Vector(at) + (Vector((0, u, v)) if axis == "X" else Vector((u, 0, v)))
         size = (.004, r * .33, r * .33) if axis == "X" else (r * .33, .004, r * .33)
-        ps.append(blob("petal", c, size, key, 1))
+        ps.append(blob("petal", c, size, key, 2))
+    ps.append(cyl("ring", at, r * .40, .006, "umber@paint", axis, 14))
     return ps
 
 
@@ -593,6 +768,20 @@ for s in (-1, 1):
             ba(f)
         for t in (-1, 1):
             ba(cyl("diamond", (x + s * .008, m + t * (w2 - .14), BED + H / 2), .055, .014, "teal", "X", 4))
+    for y in posts:  # bolted through, with an iron over the sill
+        for z in (BED + .10, BED + H / 2 - .02, BOARD - .08):
+            for b in bolt((s * (W + .045), y, z), .013, METAL, "X", s):
+                ba(b)
+        ba(box("iron", (s * (W + .046), y, BED - .055), (.010, .060, .15), METAL, .004, 1))
+    for y in (.50, 1.36, 2.24, 3.10):  # hooks for ropes
+        ba(tube("rope", [(s * (W + .015), y - .05, BED - .055), (s * (W + .050), y - .05, BED - .065), (s * (W + .055), y - .035, BED - .110), (s * (W + .055), y + .035, BED - .110), (s * (W + .050), y + .05, BED - .065), (s * (W + .015), y + .05, BED - .055)], .009, METAL, 8))
+    ba(box("rub", (s * (BX - .001), (B0 + B1) / 2, BED + .035), (.012, B1 - B0 - .06, .05), METAL, .004, 1))  # iron where goods scrape
+for i in range(n):  # two screws at every joist
+    for y in np.linspace(B0 + .1, B1 - .1, 6):
+        for t in (-1, 1):
+            ba(cyl("screw", (-BX + (i + .5) * 2 * BX / n + t * .075, y, BED + .0005), .009, .003, METAL, "Z", 8))
+for x in (-.70, 0, .70):  # iron strips the length of the floor
+    ba(box("strip", (x - .003, (B0 + B1) / 2, BED + .001), (.022, B1 - B0 - .02, .006), METAL, .002, 1))
 # headboard with a painted view: sun, mountains, road
 HB = 2.02
 ba(box("head", (0, B0 - .025, (BED + HB) / 2), (2 * W, .05, HB - BED), "teal", .010, 1))
@@ -609,6 +798,14 @@ for side, y in ((1, B0 + .004), (-1, B0 - .054)):
     ba(prism("road", [(-.36, BED + .12), (.10, BED + .12), (.18, 1.30), (.22, 1.41), (.18, 1.41), (.06, 1.30)], hi + .008, hi + .015, "cream@paint", "Y"))
 for s in (-1, 1):  # corner posts at the back
     ba(box("rearpost", (s * (BX + .03), B1 + .035, BED + H / 2 - .02), (.10, .07, H + .14), PAINT, .012, 1))
+    for z in (BED + .12, BOARD - .10):
+        ba(box("corner", (s * (BX + .085), B1 + .02, z), (.012, .13, .06), METAL, .004, 1))
+        for y in (B1 - .02, B1 + .05):
+            for b in bolt((s * (BX + .091), y, z), .010, METAL, "X", s):
+                ba(b)
+    ba(box("keeper", (s * (BX + .03), B1 + .078, BOARD - .08), (.075, .016, .07), METAL, .005, 1))
+for x in (-.90, 0, .90):  # the fixed half of the hinges
+    ba(cyl("pin", (x, B1 + .045, BED - .02), .017, .16, METAL, "X", 16, .004))
 finish(join("Bed", bed))
 
 # tailgate, hinged at the floor
@@ -629,6 +826,13 @@ for x in (-.45, .45):
         gate.append(diamond(x + k * .21, GY + .036, BED + H / 2, .08, .12 if k == 0 else .08, "rust"))
 for s in (-1, 1):
     gate.append(cyl("bolt", (s * .985, GY, BOARD - .08), .018, .09, METAL, "X", 10))
+    gate.append(tube("handle", [(s * .93, GY + .035, BOARD - .08), (s * .93, GY + .075, BOARD - .085), (s * .93, GY + .085, BOARD - .15)], .010, METAL, 8))
+for x in (-.90, 0, .90):  # straps of the hinges
+    gate.append(box("gstrap", (x, GY + .034, BED + .13), (.045, .010, .28), METAL, .004, 1))
+    for z in (BED + .05, BED + .14, BED + .23):
+        gate += bolt((x, GY + .040, z), .010, METAL, "Y")
+    for b in bolt((x, GY + .030, BOARD - .07), .011, METAL, "Y"):
+        gate.append(b)
 finish(join("Gate", gate, (0, GY, BED - .02)))
 empty("GateHandle", (0, GY + .03, BOARD))
 
@@ -659,6 +863,7 @@ empty("FuelCap", (1.10, .52, .935))
 empty("Exhaust", (-.46, 3.68, .50))
 empty("PedalGas", (.28 + PX, -.585 + IY, .53 + IZ))
 empty("PedalBrake", (.38 + PX, -.585 + IY, .53 + IZ))
+empty("PedalClutch", (.49 + PX, -.585 + IY, .53 + IZ))
 
 for o in bpy.data.objects:
     if o.type == "MESH":

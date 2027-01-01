@@ -22,9 +22,11 @@ namespace Yol.EditorTools
         const string Root = "Assets/Game/", ScenePath = Root + "Scenes/Drive.unity";
         const int LayerPlayer = 6, LayerCar = 7, LayerInteract = 8, LayerItem = 9;
 
-        [Serializable] class Prop { public string kind; public float x, y, z, yaw, scale; }
+        /// The models of the settlements, in the order of Trade.Places.
+        static readonly string[] Settlements = { "Village", "Station", "Town", "Farm", "Pasture" };
+
         [Serializable] class Spawn { public float x, y, z, yaw; }
-        [Serializable] class World { public Spawn spawn, station, village; public Vector3[] road; public Vector4[] puddles; public Prop[] items; }
+        [Serializable] class World { public float size; public int pieces, rough; public string[] kinds; public Spawn spawn; public Spawn[] places; public RoadPath.Road[] roads; public RoadPath.Yard[] yards; public Vector4[] puddles; }
 
         static readonly Dictionary<string, Material> mats = new();
 
@@ -57,6 +59,19 @@ namespace Yol.EditorTools
         }
 
         public static void BuildTest() => Build("Builds/Test/Test.exe", BuildOptions.Development);
+
+        /// The ground is made while playing. This shows all of it in the scene view, and is never saved.
+        [MenuItem("Yola Çık/Haritayı sahnede göster ya da gizle")]
+        public static void ShowMap()
+        {
+            var land = UnityEngine.Object.FindFirstObjectByType<Land>();
+            if (!land || Application.isPlaying) return;
+            if (land.Opened) { land.Close(); return; }
+            land.Open();
+            land.Hold(Vector3.zero, land.Size);
+            foreach (Transform t in land.GetComponentsInChildren<Transform>(true))
+                if (t.name.StartsWith("Ground") || t.name.StartsWith("Far")) t.gameObject.hideFlags = HideFlags.DontSave;
+        }
 
         /// Batch entry point: everything in one Editor launch.
         public static void Ci()
@@ -144,7 +159,6 @@ namespace Yol.EditorTools
         {
             Tex("Surfaces_Mask", t => { Sheet(t); t.sRGBTexture = false; });
             Tex("Surfaces_Normal", t => { Sheet(t); t.textureType = TextureImporterType.NormalMap; });
-            Tex("Ground", t => { t.anisoLevel = 4; t.wrapMode = TextureWrapMode.Clamp; t.alphaSource = TextureImporterAlphaSource.FromInput; t.textureCompression = TextureImporterCompression.CompressedHQ; });
         }
 
         /// 4 x 4 tiles become the layers of one texture array: every tile repeats without touching its neighbours.
@@ -157,7 +171,7 @@ namespace Yol.EditorTools
             t.SetTextureSettings(s);
             t.wrapMode = TextureWrapMode.Repeat;
             t.anisoLevel = 4;
-            t.maxTextureSize = 2048;
+            t.maxTextureSize = 4096; // 1024 for each tile
             t.textureCompression = TextureImporterCompression.CompressedHQ;
         }
 
@@ -167,13 +181,45 @@ namespace Yol.EditorTools
             return AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "Art/Icons/" + n + ".png");
         }).ToArray();
 
+        /// From ArtSource/skillmap.js.
+        static Texture2D Picture(string n)
+        {
+            Tex("Skills/" + n, t =>
+            {
+                bool paper = n == "Paper";
+                t.mipmapEnabled = !paper; // the small ones are drawn at about half their size
+                t.alphaIsTransparency = true;
+                t.npotScale = TextureImporterNPOTScale.None;
+                t.wrapMode = TextureWrapMode.Clamp;
+                t.textureCompression = paper ? TextureImporterCompression.CompressedHQ : TextureImporterCompression.Uncompressed;
+            });
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "Art/Skills/" + n + ".png");
+        }
+
+        static SkillArt SkillPictures()
+        {
+            return new SkillArt
+            {
+                Icons = Enum.GetNames(typeof(Skill)).Select(Picture).ToArray(),
+                Plates = Enum.GetNames(typeof(Branch)).SelectMany(b => new[] { "Known", "Open", "Far" }.Select(s => Picture($"Plate_{b}_{s}"))).ToArray(),
+                Glow = Picture("Glow"), Ring = Picture("Ring"), Hub = Picture("Hub"), Paper = Picture("Paper")
+            };
+        }
+
         static void Tex(string name, Action<TextureImporter> set)
         {
             string p = Root + "Art/" + name + ".png";
             AssetDatabase.ImportAsset(p);
             var t = (TextureImporter)AssetImporter.GetAtPath(p);
-            set(t);
-            t.SaveAndReimport();
+            Change(t, () => set(t));
+        }
+
+        /// Imports again only if a setting is new; that is most of the time a rebuild takes.
+        static void Change(AssetImporter importer, Action set)
+        {
+            string was = EditorJsonUtility.ToJson(importer);
+            set();
+            if (EditorJsonUtility.ToJson(importer) != was) importer.SaveAndReimport();
         }
 
         // --- materials ---------------------------------------------------------------------------------
@@ -209,6 +255,7 @@ namespace Yol.EditorTools
             // Shade leans toward the palette's plum without getting darker.
             m.SetColor("_ShadowTint", Color.Lerp(Color.white, Palette.Plum / Palette.Plum.grayscale, .22f));
             m.SetColor("_Rim", Palette.Tone(Palette.Sand, 2) * .8f);
+            m.SetColor("_Dirt", Color.Lerp(Palette.Umber, Palette.Taupe, .45f)); // dust of the road
             m.SetFloat("_NormalScale", 1);
             m.SetFloat("_ToneScale", 1);
             m.SetFloat("_Specular", 1);
@@ -227,11 +274,13 @@ namespace Yol.EditorTools
             foliage.SetFloat("_Specular", 0);
 
             var ground = Solid("Ground", "Yol/Stylized Ground");
-            ground.SetTexture("_Map", AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "Art/Ground.png"));
-            ground.SetVector("_Detail", new Vector4(150, 150, GrassTile, EarthTile)); // a tile every 3.2 m
+            ground.SetTexture("_Map", null); // Land.cs gives every piece its own
+            ground.SetVector("_Detail", new Vector4(1 / 3.2f, 0, GrassTile, EarthTile));
             ground.SetColor("_Rim", Color.black);
             ground.SetFloat("_Specular", .4f);
             ground.SetFloat("_NormalScale", .8f);
+
+            Mat("Letters", "Yol/Letters").renderQueue = (int)RenderQueue.Transparent;
 
             var glassColor = Palette.Tone(Palette.Sage, 2);
             glassColor.a = .16f;
@@ -374,25 +423,25 @@ namespace Yol.EditorTools
 
         static void Models()
         {
-            foreach (var n in new[] { "Truck", "Character", "Terrain", "Props", "Items", "Station", "Village" })
+            foreach (var n in new[] { "Truck", "Character", "Props", "Houses", "Items" }.Concat(Settlements))
             {
                 string p = Root + "Art/Models/" + n + ".fbx";
                 AssetDatabase.ImportAsset(p);
                 var imp = (ModelImporter)AssetImporter.GetAtPath(p);
-                imp.animationType = n == "Character" ? ModelImporterAnimationType.Generic : ModelImporterAnimationType.None; // Generic keeps the skin weights
-                imp.avatarSetup = ModelImporterAvatarSetup.NoAvatar;
-                imp.importAnimation = false;
-                imp.importCameras = imp.importLights = imp.importBlendShapes = false;
-                imp.isReadable = n is "Props" or "Terrain" or "Station" or "Village" or "Truck"; // the truck's nose crumples
-                imp.importNormals = ModelImporterNormals.Import;
-                imp.importTangents = ModelImporterTangents.CalculateMikk;
-                // Simpler versions for the distance, chosen by size on screen. They share the vertices, so they cost little memory.
-                // The terrain keeps one version: its pieces would come apart at the seams.
-                imp.generateMeshLods = n != "Terrain";
-                imp.meshCompression = ModelImporterMeshCompression.Off;
-                foreach (var m in new[] { "Palette", "Glass", "Tulle", "Ground", "Foliage", "Water" }) // a whole character wears its player's material
-                    imp.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), m), mats[n == "Character" && m == "Palette" ? "Accent" : m]);
-                imp.SaveAndReimport();
+                Change(imp, () =>
+                {
+                    imp.animationType = n == "Character" ? ModelImporterAnimationType.Generic : ModelImporterAnimationType.None; // Generic keeps the skin weights
+                    imp.avatarSetup = ModelImporterAvatarSetup.NoAvatar;
+                    imp.importAnimation = false;
+                    imp.importCameras = imp.importLights = imp.importBlendShapes = false;
+                    imp.isReadable = n is "Truck" or "Props"; // the nose crumples, rocks come in many sizes; the rest is stored in half the memory
+                    imp.importNormals = ModelImporterNormals.Import;
+                    imp.importTangents = ModelImporterTangents.CalculateMikk;
+                    imp.generateMeshLods = false; // ModelLods below makes them
+                    imp.meshCompression = ModelImporterMeshCompression.Off;
+                    foreach (var m in new[] { "Palette", "Glass", "Tulle", "Ground", "Foliage", "Water" }) // a whole character wears its player's material
+                        imp.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), m), mats[n == "Character" && m == "Palette" ? "Accent" : m]);
+                });
             }
         }
 
@@ -412,18 +461,31 @@ namespace Yol.EditorTools
         static Dictionary<string, GameObject> Props()
         {
             var result = new Dictionary<string, GameObject>();
-            foreach (Transform c in Model("Props").transform)
+            foreach (Transform c in Model("Props").transform.Cast<Transform>().Concat(Model("Houses").transform.Cast<Transform>()))
             {
+                if (c.name.EndsWith("Detail")) continue;
                 if (Quaternion.Angle(c.localRotation, Quaternion.identity) > .1f || Mathf.Abs(c.localScale.x - 1) > .001f)
                     throw new Exception($"{c.name} is not baked: {c.localEulerAngles} {c.localScale}");
                 var mesh = c.GetComponent<MeshFilter>().sharedMesh;
                 var g = new GameObject(c.name);
                 g.AddComponent<MeshFilter>().sharedMesh = mesh;
                 g.AddComponent<MeshRenderer>().sharedMaterials = c.GetComponent<MeshRenderer>().sharedMaterials;
-                if (c.name.StartsWith("Pine") || c.name.StartsWith("Broad") || c.name.StartsWith("Poplar") || c.name == "Sign")
+                if (c.name == "Puddle") g.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
+                else if (c.name.StartsWith("House"))
+                {
+                    g.AddComponent<MeshCollider>().sharedMesh = mesh;
+                    var from = Find(Model("Houses"), c.name + "Detail");
+                    var fine = new GameObject("Detail");
+                    fine.transform.SetParent(g.transform, false);
+                    fine.AddComponent<MeshFilter>().sharedMesh = from.GetComponent<MeshFilter>().sharedMesh;
+                    var r = fine.AddComponent<MeshRenderer>();
+                    r.sharedMaterials = from.GetComponent<MeshRenderer>().sharedMaterials;
+                    Land.Hide(fine, FineDetail, r);
+                }
+                else if (c.name.StartsWith("Pine") || c.name.StartsWith("Broad") || c.name.StartsWith("Poplar") || c.name == "Sign" || c.name.StartsWith("Fingers"))
                 {
                     var k = g.AddComponent<CapsuleCollider>();
-                    k.radius = c.name == "Sign" ? .09f : .24f;
+                    k.radius = c.name == "Sign" || c.name.StartsWith("Fingers") ? .09f : .24f;
                     k.height = 3;
                     k.center = Vector3.up * 1.2f;
                 }
@@ -433,7 +495,7 @@ namespace Yol.EditorTools
                     k.sharedMesh = mesh;
                     k.convex = c.name != "Ramp";
                 }
-                else if (c.name is "Fence" or "Barrier")
+                else if (c.name == "Fence")
                 {
                     var k = g.AddComponent<BoxCollider>();
                     k.center = new Vector3(0, .5f, 0);
@@ -572,6 +634,12 @@ namespace Yol.EditorTools
             Decor(root, model);
             car.PedalGas = Find(model, "PedalGas");
             car.PedalBrake = Find(model, "PedalBrake");
+            car.ClutchArm = Find(model, "Clutch");
+            // Goes down with the pedal, for the foot. A part of the model cannot be moved to another parent, a new one can.
+            var step = Find(model, "PedalClutch");
+            car.PedalClutch = new GameObject("ClutchStep").transform;
+            car.PedalClutch.SetPositionAndRotation(step.position, step.rotation);
+            car.PedalClutch.SetParent(car.ClutchArm, true);
             car.FuelCap = Find(model, "FuelCap");
             car.Key = Find(model, "Key");
             car.GearLever = Find(model, "GearLever");
@@ -606,18 +674,17 @@ namespace Yol.EditorTools
             var cargo = root.AddComponent<CarCargo>();
             (cargo.Thud, cargo.Crack, cargo.Ratchet) = (Clip("Thud"), Clip("Crack"), Clip("Ratchet"));
             root.AddComponent<Trade>().Cash = Clip("Cash");
+            root.AddComponent<Freight>();
             return Save(root, "Car");
         }
 
         /// What dangles and nods in the cab. Small things in the shade: none of them needs a shadow of its own.
         static void Decor(GameObject root, GameObject model)
         {
-            var beads = Find(model, "Beads");
-            Find(model, "Tassel").SetParent(beads, true);
             var decor = root.AddComponent<CabDecor>();
             decor.Parts = new[]
             {
-                new CabDecor.Swing { Part = beads, Hz = 1.5f, Damping = .20f, Gain = .7f, Side = 24, Ahead = 15, Back = 9 },
+                new CabDecor.Swing { Part = Find(model, "Beads"), Hz = 1.5f, Damping = .20f, Gain = .7f, Side = 24, Ahead = 15, Back = 9 },
                 new CabDecor.Swing { Part = Find(model, "Tassel"), From = 0, Hz = 3.4f, Damping = .30f, Side = 32, Ahead = 22, Back = 16 },
                 new CabDecor.Swing { Part = Find(model, "Scent"), Hz = 1.25f, Damping = .18f, Gain = .7f, Side = 24, Ahead = 18, Back = 24 },
                 new CabDecor.Swing { Part = Find(model, "Valance"), Hz = 1.9f, Damping = .22f, Side = 1, Ahead = 6, Back = 12, Hinge = true },
@@ -749,6 +816,7 @@ namespace Yol.EditorTools
             p.FrameMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
             root.AddComponent<Inventory>();
             root.AddComponent<BedRider>();
+            root.AddComponent<Skills>();
             var needs = root.AddComponent<Needs>();
             needs.Stink = Stink(root.transform);
             p.Capsule = cap;
@@ -841,10 +909,16 @@ namespace Yol.EditorTools
                 m.SetActive(false);
                 return m;
             }
-            var goods = kinds.Skip((int)ItemKind.Melons).ToArray();
+            var goods = kinds.Skip((int)ItemKind.Melons).Take(Trade.Kinds).ToArray();
             it.Broken = goods.Select(k => Part(k + "Bad")).ToArray();
             it.Straps = goods.Select(k => Part(k + "Strap")).ToArray();
+            it.Tags = goods.Select(k => Part(k + "Tag")).ToArray();
             it.Sling = Part("FridgeSling");
+            // Lies on the band around the notes, to be read by whoever holds them.
+            it.Sum = Letters(root.transform, Vector3.zero, TextAnchor.MiddleCenter, .030f, Palette.Tone(Palette.Ink, -1));
+            it.Sum.transform.localRotation = Quaternion.Euler(90, 0, 0);
+            it.Sum.gameObject.layer = LayerItem;
+            it.Sum.gameObject.SetActive(false);
             var raised = Find(source, "JackUp");
             it.RaisedJack = new GameObject("JackUp") { layer = LayerItem };
             it.RaisedJack.transform.SetParent(root.transform, false);
@@ -857,33 +931,38 @@ namespace Yol.EditorTools
             return Save(root, "Item");
         }
 
-        static Station BuildStation(Spawn at, GameObject itemPrefab)
+        /// Metres from which roof tiles, stones and window frames are drawn.
+        const float FineDetail = 140;
+
+        /// All settlements, each on its own lot. One shopkeeper looks after them.
+        static Station BuildSettlements(Spawn[] places, GameObject itemPrefab)
         {
-            var root = new GameObject("Station");
-            root.transform.SetPositionAndRotation(new Vector3(at.x, at.y, at.z), Quaternion.Euler(0, at.yaw, 0));
-            var station = root.AddComponent<Station>();
+            var roots = places.Select((at, i) =>
+            {
+                var root = new GameObject(Settlements[i]).transform;
+                root.SetPositionAndRotation(new Vector3(at.x, at.y, at.z), Quaternion.Euler(0, at.yaw, 0));
+                return root;
+            }).ToArray();
+            var station = roots[1].gameObject.AddComponent<Station>();
             station.ItemPrefab = itemPrefab.GetComponent<Item>();
             var stock = new List<Station.Goods>();
             station.Depots = new Interactable[Trade.Places.Length];
-            Furnish(station, stock, "Station", root.transform);
+            station.Jobs = new Interactable[Trade.Places.Length * Freight.PerPlace];
+            station.LoadSpots = new Transform[Trade.Places.Length * Freight.SpotsPerPlace];
+            for (int i = 0; i < roots.Length; i++) Furnish(station, stock, i, roots[i]);
             station.Stock = stock.ToArray();
+            if (station.Depots.Concat(station.Jobs).Any(d => !d) || station.LoadSpots.Any(l => !l)) throw new Exception("A settlement lacks its depot, notices or loading place");
             return station;
         }
 
-        /// The village, on its own lot, with goods and a depot for the same shopkeeper.
-        static void BuildVillage(Spawn at, Station station)
-        {
-            var root = new GameObject("Village");
-            root.transform.SetPositionAndRotation(new Vector3(at.x, at.y, at.z), Quaternion.Euler(0, at.yaw, 0));
-            var stock = new List<Station.Goods>(station.Stock);
-            Furnish(station, stock, "Village", root.transform);
-            station.Stock = stock.ToArray();
-        }
-
         /// Puts up a place's model with everything its anchors stand for.
-        static void Furnish(Station station, List<Station.Goods> stock, string place, Transform root)
+        static void Furnish(Station station, List<Station.Goods> stock, int index, Transform root)
         {
-            byte own = (byte)(place == "Village" ? 0 : 1);
+            byte own = (byte)index;
+            string place = Settlements[index];
+            var board = new GameObject("Board").AddComponent<Board>();
+            (board.Place, board.Papers, board.Slips) = (own, new GameObject[Freight.PerPlace], new TextMesh[Freight.PerPlace]);
+            board.transform.SetParent(root, false);
             foreach (Transform c in Model(place).transform)
             {
                 if (c.TryGetComponent(out MeshFilter filter))
@@ -893,6 +972,8 @@ namespace Yol.EditorTools
                     g.AddComponent<MeshFilter>().sharedMesh = filter.sharedMesh;
                     g.AddComponent<MeshRenderer>().sharedMaterials = c.GetComponent<MeshRenderer>().sharedMaterials;
                     if (c.name == place) g.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
+                    if (c.name == place + "Detail") Land.Hide(g, FineDetail, g.GetComponent<MeshRenderer>());
+                    if (c.name.StartsWith("Slip")) (g.isStatic, g.transform.localPosition, g.GetComponent<MeshRenderer>().shadowCastingMode, board.Papers[c.name[^1] - '0']) = (false, c.localPosition, ShadowCastingMode.Off, g);
                     continue;
                 }
                 var a = new GameObject(c.name).transform;
@@ -902,17 +983,66 @@ namespace Yol.EditorTools
                 if (part[0] == "Goods")
                 {
                     var kind = Enum.Parse<ItemKind>(part[1]);
-                    stock.Add(new Station.Goods { Kind = kind, At = a, Depot = ItemInfo.Of(kind).Goods ? own : (byte)255 });
+                    stock.Add(new Station.Goods { Kind = kind, At = a, Depot = own });
                 }
                 else if (part[0] == "Depot")
                 {
                     var spot = Spot(a, InteractKind.Depot, Vector3.zero, .75f);
-                    spot.Index = int.Parse(part[1]);
-                    station.Depots[spot.Index] = spot;
+                    spot.Index = own;
+                    station.Depots[own] = spot;
                 }
                 else if (part[0] == "Rest") station.Rest = a;
+                else if (part[0] == "Load") station.LoadSpots[own * Freight.SpotsPerPlace + int.Parse(part[2])] = a;
+                else if (part[0] == "Board")
+                {
+                    board.transform.localPosition = c.localPosition;
+                    WriteOn(board);
+                }
+                else if (part[0] == "Job")
+                {
+                    int n = int.Parse(part[2]);
+                    var notice = Box<Interactable>(a, "JobTrigger", LayerInteract, Vector3.zero, new Vector3(.52f, .48f, .12f), true);
+                    (notice.Kind, notice.Index) = (InteractKind.Job, own * Freight.PerPlace + n);
+                    station.Jobs[notice.Index] = notice;
+                    board.Slips[n] = Letters(a, Vector3.up * .05f, TextAnchor.MiddleCenter, .062f, Palette.Tone(Palette.Ink, -1));
+                }
                 else Spot(a, Enum.Parse<InteractKind>(part[0]), Vector3.zero, part[0] == "Tap" ? .38f : .45f);
             }
+        }
+
+        /// The price list: four columns that share their lines.
+        static void WriteOn(Board board)
+        {
+            Color chalk = Palette.Tone(Palette.Cream, 3);
+            TextMesh Column(float x, TextAnchor anchor, Color c) => Letters(board.transform, new Vector3(x, 0, 0), anchor, .092f, c);
+            board.Goods = Column(-.82f, TextAnchor.UpperLeft, chalk);
+            board.Buy = Column(-.16f, TextAnchor.UpperRight, chalk);
+            board.Sell = Column(.10f, TextAnchor.UpperRight, chalk);
+            board.Heard = Column(.82f, TextAnchor.UpperRight, Palette.Tone(Palette.Stone, 1));
+            board.Font = AssetDatabase.LoadAssetAtPath<Font>(Root + "UI/VarelaRound-Regular.ttf");
+            board.Letters = mats["Letters"];
+            (board.Up, board.Down) = (Palette.Tone(Palette.Moss, 1), Palette.Tone(Palette.Terra, 1));
+        }
+
+        /// Writing that faces the road like the signs do. x to the right as you read it; size of a letter in metres.
+        static TextMesh Letters(Transform parent, Vector3 at, TextAnchor anchor, float size, Color c)
+        {
+            var g = new GameObject("Letters");
+            g.transform.SetParent(parent, false);
+            g.transform.localRotation = Quaternion.Euler(0, 180, 0);
+            g.transform.localPosition = new Vector3(-at.x, at.y, .004f);
+            var t = g.AddComponent<TextMesh>();
+            t.font = AssetDatabase.LoadAssetAtPath<Font>(Root + "UI/VarelaRound-Regular.ttf");
+            t.fontSize = 72;
+            t.characterSize = size * 10 / t.fontSize;
+            t.anchor = anchor;
+            t.alignment = anchor switch { TextAnchor.UpperRight => TextAlignment.Right, TextAnchor.UpperLeft => TextAlignment.Left, _ => TextAlignment.Center };
+            t.color = c;
+            t.richText = true;
+            var r = g.GetComponent<MeshRenderer>();
+            r.sharedMaterial = mats["Letters"];
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            return t;
         }
 
         // --- scene ------------------------------------------------------------------------------------------------
@@ -939,56 +1069,42 @@ namespace Yol.EditorTools
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = Color.Lerp(Palette.Tone(Palette.Sand, 2), Palette.Tone(Palette.Sage, 2), .4f);
-            RenderSettings.fogStartDistance = 45;
-            RenderSettings.fogEndDistance = 520;
+            RenderSettings.fogStartDistance = 60;
+            RenderSettings.fogEndDistance = 850;
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
             RenderSettings.reflectionIntensity = 0;
 
             var air = new GameObject("Atmosphere").AddComponent<Atmosphere>();
             air.Mist = Color.Lerp(Palette.Tone(Palette.Sand, 3), Palette.Tone(Palette.Sage, 3), .35f);
-            air.Top = world.spawn.y + 3;
+            air.Top = world.spawn.y - 2;
 
             var volume = new GameObject("Post").AddComponent<Volume>();
             volume.isGlobal = true;
             volume.sharedProfile = Profile();
 
-            var terrain = new GameObject("Terrain").transform;
-            foreach (Transform c in Model("Terrain").transform)
+            var land = new GameObject("Land").AddComponent<Land>();
+            (land.Size, land.Pieces, land.Ground, land.Foliage) = (world.size, world.pieces, mats["Ground"], mats["Foliage"]);
+            land.Kinds = world.kinds.Select(k => props[k]).ToArray();
+            land.Blades = GrassColours();
+            for (int i = 0; i < 4; i++) // nobody walks off the edge of the world
             {
-                bool grass = c.name.StartsWith("Grass"), water = c.name.StartsWith("Water");
-                var g = new GameObject(c.name) { isStatic = true };
-                g.transform.SetParent(terrain, false);
-                g.transform.localPosition = c.localPosition;
-                var mesh = c.GetComponent<MeshFilter>().sharedMesh;
-                g.AddComponent<MeshFilter>().sharedMesh = mesh;
-                var r = g.AddComponent<MeshRenderer>();
-                r.sharedMaterials = c.GetComponent<MeshRenderer>().sharedMaterials;
-                r.shadowCastingMode = ShadowCastingMode.Off; // the slopes are too gentle to shade the valley, and the ground is most of the triangles
-                if (!grass && !water) g.AddComponent<MeshCollider>().sharedMesh = mesh;
-                if (grass) Hide(g, r, mesh, 95);
+                var wall = Box<BoxCollider>(land.transform, "Edge", 0, Vector3.zero, new Vector3(world.size, 500, 2), false);
+                wall.transform.localRotation = Quaternion.Euler(0, 90 * i, 0);
+                wall.transform.localPosition = wall.transform.localRotation * Vector3.forward * (world.size / 2 - 8);
             }
 
-            var scenery = new GameObject("Scenery").transform;
-            foreach (var it in world.items)
-            {
-                var g = (GameObject)PrefabUtility.InstantiatePrefab(props[it.kind], scenery);
-                g.transform.SetPositionAndRotation(new Vector3(it.x, it.y, it.z), Quaternion.Euler(0, it.yaw, 0));
-                g.transform.localScale = Vector3.one * it.scale;
-                g.isStatic = true;
-            }
             var road = new GameObject("Road").AddComponent<RoadPath>();
-            road.Points = world.road;
-            road.Puddles = world.puddles;
+            (road.Roads, road.Puddles, road.Rough) = (world.roads, world.puddles, world.rough);
+            road.Yards = world.places.Select(p => new RoadPath.Yard { x = p.x, y = p.y, z = p.z, yaw = p.yaw, w = 10.5f, d = 11 }).Concat(world.yards).ToArray();
 
-            var station = BuildStation(world.station, itemPrefab);
-            BuildVillage(world.village, station);
-            road.Yards = new[] { station.transform, GameObject.Find("Village").transform };
+            var station = BuildSettlements(world.places, itemPrefab);
 
             var sp = world.spawn;
             var car = (GameObject)PrefabUtility.InstantiatePrefab(carPrefab);
             car.transform.SetPositionAndRotation(new Vector3(sp.x, sp.y + .06f, sp.z), Quaternion.Euler(0, sp.yaw, 0));
 
-            Physics.SyncTransforms();
+            land.Open(); // only while things are put on it
+            land.Hold(car.transform.position, 20);
             var spawns = new GameObject("SpawnPoints").transform;
             var points = new Transform[4];
             for (int i = 0; i < 4; i++)
@@ -1002,7 +1118,7 @@ namespace Yol.EditorTools
 
             // what the four friends start with, beside the car
             var start = new GameObject("StartingGoods").transform;
-            var first = new[] { ItemKind.Bag, ItemKind.Canteen, ItemKind.Canteen, ItemKind.Apple, ItemKind.Apple, ItemKind.Sandwich, ItemKind.FirstAid, ItemKind.Paper };
+            var first = new[] { ItemKind.Bag, ItemKind.Cash, ItemKind.Canteen, ItemKind.Canteen, ItemKind.Apple, ItemKind.Apple, ItemKind.Sandwich, ItemKind.FirstAid, ItemKind.Paper };
             for (int i = 0; i < first.Length; i++)
             {
                 Vector3 p = car.transform.TransformPoint(new Vector3(-.9f + (i % 4) * .6f, 0, -6.3f - i / 4 * .55f));
@@ -1012,12 +1128,15 @@ namespace Yol.EditorTools
                 station.Stock = station.Stock.Append(new Station.Goods { Kind = first[i], At = a, Once = true }).ToArray();
             }
 
+            land.Close();
+
             var cam = new GameObject("Main Camera") { tag = "MainCamera" }.AddComponent<Camera>();
             cam.gameObject.AddComponent<AudioListener>();
-            cam.fieldOfView = ViewAngle;
+            cam.fieldOfView = Land.ViewAngle;
             cam.nearClipPlane = .04f;
-            cam.farClipPlane = 700;
+            cam.farClipPlane = 900;
             cam.transform.position = car.transform.TransformPoint(new Vector3(6, 2.5f, 8));
+            land.Eye = cam.transform;
             var cd = cam.GetUniversalAdditionalCameraData();
             cd.renderPostProcessing = true;
 
@@ -1057,6 +1176,11 @@ namespace Yol.EditorTools
             var hud = ui.gameObject.AddComponent<Hud>();
             ui.gameObject.AddComponent<Rumble>();
             hud.Icons = Icons();
+            hud.SkillArt = SkillPictures();
+            hud.NeedPictures = new[] { "Food", "Water", "Toilet" }.SelectMany(n => new[] { Picture("Need_" + n), Picture("Need_" + n + "_Full") }).ToArray();
+            hud.SkillArt.Voice = ui.gameObject.AddComponent<AudioSource>();
+            hud.SkillArt.Voice.playOnAwake = false;
+            hud.SkillArt.Learned = Clip("Thud");
             hud.Post = volume;
             if (!panel.themeStyleSheet || !ui.visualTreeAsset) throw new Exception("UI assets missing");
 
@@ -1073,17 +1197,19 @@ namespace Yol.EditorTools
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) }.Concat(rest).ToArray();
         }
 
-        /// Fades the object out beyond a distance in metres.
-        static void Hide(GameObject g, Renderer r, Mesh mesh, float distance)
+        /// Five tones, five corners of a blade: dark at the root, light at the tip.
+        static Color32[] GrassColours()
         {
-            var group = g.AddComponent<LODGroup>();
-            group.fadeMode = LODFadeMode.CrossFade;
-            float size = mesh.bounds.size.magnitude;
-            group.SetLODs(new[] { new LOD(size / (2 * distance * Mathf.Tan(ViewAngle / 2 * Mathf.Deg2Rad)) * QualitySettings.lodBias, new[] { r }) { fadeTransitionWidth = .3f } });
-            group.RecalculateBounds();
+            var tones = new[] { (Palette.Moss, 0f), (Palette.Moss, 1f), (Palette.Olive, 1f), (Palette.Gold, 1f), (Palette.Moss, -1f) };
+            var along = new[] { -1.6f, -1.6f, .3f, .3f, 1.5f };
+            return tones.SelectMany(t => along.Select(a =>
+            {
+                float tone = Mathf.Clamp(t.Item2 + a, -3, 4);
+                Color c = Color.Lerp(Palette.Tone(t.Item1, Mathf.FloorToInt(tone)), Palette.Tone(t.Item1, Mathf.CeilToInt(tone)), tone - Mathf.Floor(tone));
+                c.a = 0; // the plain tile of the texture sheet
+                return (Color32)c;
+            })).ToArray();
         }
-
-        const float ViewAngle = 68;
 
         static VolumeProfile Profile()
         {

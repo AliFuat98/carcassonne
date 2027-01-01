@@ -87,6 +87,7 @@ GameObject:
   - component: {fileID: 1353493637640342282}
   - component: {fileID: 2784044577490612851}
   - component: {fileID: 5541725733243737832}
+  - component: {fileID: 6657111243744729991}
   - component: {fileID: 5005602101870654499}
   m_Layer: 6
   m_Name: Player
@@ -252,12 +253,22 @@ MonoBehaviour:
   SprintSpeed: 5.2
   JumpSpeed: 4.2
   Reach: 2.4
+  Gravity: 12.5
+  HeldGravity: 6.2
   Feel:
     Sway: {x: 0.006, y: 0.012, z: 0.007}
     Nod: 0.22
     Tilt: 0.28
     WiderView: 9
     Shake: 3.5
+  Steps:
+    Walk: {x: 0.012, y: 0.015}
+    Run: {x: 0.019, y: 0.027}
+    Tip: {x: 0.28, y: 0.5}
+    Lean: 0.22
+    Dip: 0.013
+    MostDip: 0.09
+    WiderView: 3
   GhostFree: {fileID: 2100000, guid: 8baf3c2824dee6d4590aab88130bf10e, type: 2}
   GhostTaken: {fileID: 2100000, guid: 5bb0a7935fd86274a954c893eb2eaad7, type: 2}
   FrameFree: {fileID: 2100000, guid: 840972967532a4a45bf738b35baab896, type: 2}
@@ -296,6 +307,19 @@ MonoBehaviour:
   Push: 0.035
   MostPush: 4.5
   Regrab: 0.7
+--- !u!114 &6657111243744729991
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4939550905192319423}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7f7a10cbb4abd224cbaa7bfd8ac8e549, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Yol.Skills
+  ShowTopMostFoldoutHeaderGroup: 1
 --- !u!114 &5005602101870654499
 MonoBehaviour:
   m_ObjectHideFlags: 0

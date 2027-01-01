@@ -6,7 +6,7 @@ from lib import *
 
 reset()
 SKIN, PANTS, BOOT = "terra:2", "teal:-1", "umber"
-style(0, 1.7, .16, .8, terra="skin", teal="fabric", umber="leather", plum="fabric", cream="flat", ink="ceramic", wine="skin", Accent="fabric")
+style(0, 1.7, .16, .8, dirt=0, terra="skin", teal="fabric", umber="leather", plum="fabric", cream="flat", ink="ceramic", wine="skin", Accent="fabric")
 V = Vector
 D = V((math.cos(math.radians(50)), 0, -math.sin(math.radians(50))))  # left arm direction (A-pose)
 N = V((D.z, 0, -D.x))      # palm normal, faces the body

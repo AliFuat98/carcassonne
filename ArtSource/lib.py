@@ -54,7 +54,9 @@ def write_png(path, rgb):
     """rgb: HxWx3 or HxWx4 uint8, first row = top."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     h, w, n = rgb.shape
-    raw = np.concatenate([np.zeros((h, 1), np.uint8), rgb.reshape(h, w * n)], axis=1).tobytes()
+    row = rgb.reshape(h, w * n)
+    row = np.concatenate([row[:, :n], row[:, n:] - row[:, :-n]], axis=1)  # each pixel less the one before it packs better
+    raw = np.concatenate([np.ones((h, 1), np.uint8), row], axis=1).tobytes()
 
     def chunk(t, d):
         return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
@@ -107,13 +109,19 @@ def parse(key):
 # Size of one texture tile in metres.
 TILE = dict(flat=2, paint=1.7, metal=.6, wood=.8, fabric=.45, leather=.24, rubber=.7, plaster=2.4, leaves=1.25, bark=1.0,
             rock=1.9, concrete=1.6, skin=.4, ceramic=1, knit=.34, ground=2)
-STYLE = dict(low=None, high=None, reach=.4, shade=1.0, surfaces={})
+STYLE = dict(low=None, high=None, reach=.4, shade=1.0, dirt=.5, surfaces={})
 
 
-def style(low=None, high=None, reach=.4, shade=1.0, **surfaces):
+# How easily a surface shows wear along its edges, and how much dirt stays on it.
+WEARS = dict(paint=1, metal=.8, wood=.75, leather=.7, plaster=.7, rubber=.35, rock=.6, concrete=.6, ceramic=.2)
+SOILS = dict(paint=1, metal=1, wood=.8, plaster=.9, rubber=1, concrete=.6, fabric=.5, leather=.4, rock=.5, flat=.15, ceramic=.25)
+
+
+def style(low=None, high=None, reach=.4, shade=1.0, dirt=.5, **surfaces):
     """low, high: heights between which things get lighter, else each object's own. reach: how far away something still
-    darkens a corner. shade: strength of that. Then the surface of each colour: style(rust="paint")."""
-    STYLE.update(low=low, high=high, reach=reach, shade=shade, surfaces=surfaces)
+    darkens a corner. shade: strength of that. dirt: how much has settled
+    low down and in the corners. Then the surface of each colour: style(rust="paint")."""
+    STYLE.update(low=low, high=high, reach=reach, shade=shade, dirt=dirt, surfaces=surfaces)
 
 
 def paint(ob, key):
@@ -134,6 +142,37 @@ def slot(ob, key):
 
 
 # --- object construction ------------------------------------------------------
+# The truck, the buildings and what people carry are seen from close by, so their scripts ask for rounder shapes with
+# finer(). The world with its hundreds of trees does not.
+FINE = dict(on=False)
+
+
+def finer():
+    FINE["on"] = True
+
+
+def rounder(seg, r):
+    """More sides for things that are meant to be round. Few sides are a shape of their own: a nut, a lozenge."""
+    return int(round(seg * .8)) * 2 if FINE["on"] and seg >= 12 and r >= .012 else seg
+
+
+def curve(pts, radii, steps=4):
+    """A smooth way through a few points (Catmull-Rom, without overshooting in tight corners)."""
+    P = [Vector(p) for p in pts]
+    P = [P[0] * 2 - P[1]] + P + [P[-1] * 2 - P[-2]]
+    out, r = [], []
+    for i in range(1, len(P) - 2):
+        a, b, c, d = P[i - 1:i + 3]
+        k = [max((q - p).length, 1e-6) ** .5 for p, q in ((a, b), (b, c), (c, d))]
+        m1 = (b - a) / k[0] - (c - a) / (k[0] + k[1]) + (c - b) / k[1]
+        m2 = (c - b) / k[1] - (d - b) / (k[1] + k[2]) + (d - c) / k[2]
+        for s in range(steps):
+            t = s / steps
+            out.append(b * (2 * t ** 3 - 3 * t * t + 1) + m1 * k[1] * (t ** 3 - 2 * t * t + t) + c * (3 * t * t - 2 * t ** 3) + m2 * k[1] * (t ** 3 - t * t))
+            r.append(radii[i - 1] + (radii[i] - radii[i - 1]) * t)
+    return out + [P[-2]], r + [radii[-1]]
+
+
 def link(name, bm=None, key=None):
     me = bpy.data.meshes.new(name)
     if bm:
@@ -155,21 +194,31 @@ def bevel(ob, width, seg=2, angle=35):
 
 
 def apply(ob):
-    dg = bpy.context.evaluated_depsgraph_get()
-    dg.update()
+    """Bakes the modifiers. In a scene of its own: updating the real one takes longer with everything already in it."""
+    work = bpy.data.scenes.get("Work") or bpy.data.scenes.new("Work")
+    work.collection.objects.link(ob)
+    layer = work.view_layers[0]
+    layer.update()
+    dg = layer.depsgraph
     me = bpy.data.meshes.new_from_object(ob.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
     old = ob.data
     ob.modifiers.clear()
     ob.data = me
     me.name = ob.name
     bpy.data.meshes.remove(old)
+    work.collection.objects.unlink(ob)
     return ob
 
 
 def box(name, center, size, key, bev=None, seg=2, rot=None, taper=None):
-    """taper=(x,y) scales the top face. Edges are always a little round unless bev is 0 or the box is thin."""
+    """taper=(x,y) scales the top face. Edges are always a little round unless bev is 0 or the box is thin.
+    seg=-1: one plain chamfer even with finer(), for things that come by the hundred."""
     if bev is None:
         bev, seg = (min(.014, min(size) * .16) if min(size) >= .035 else 0), 1
+    if seg < 0:
+        seg = 1
+    elif FINE["on"] and bev:
+        seg = seg + 2 if seg > 1 else 2 if bev >= .006 else 1
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1)
     for v in bm.verts:
@@ -193,11 +242,12 @@ def place(ob, loc=(0, 0, 0), rot=None):
 
 
 def cyl(name, center, r, depth, key, axis="Z", seg=20, bev=0.0, r2=None, rot=None):
+    seg = rounder(seg, r)
     bm = bmesh.new()
     bmesh.ops.create_cone(bm, cap_ends=True, segments=seg, radius1=r, radius2=r if r2 is None else r2, depth=depth)
     ob = link(name, bm, key)
     if bev:
-        bevel(ob, bev, 2, 50)
+        bevel(ob, bev, 3 if FINE["on"] else 2, 50)
     if axis == "X":
         place(ob, rot=(0, 90, 0))
     elif axis == "Y":
@@ -235,6 +285,7 @@ def loft(name, rings, key, cap=True):
 
 def revolve(name, profile, key, seg=28, axis="X"):
     """profile: list of (offset along axis, radius), closed loop -> torus-like solid."""
+    seg = rounder(seg, .1)
     bm = bmesh.new()
     vs = []
     for s in range(seg):
@@ -249,11 +300,16 @@ def revolve(name, profile, key, seg=28, axis="X"):
     return link(name, bm, key)
 
 
-def tube(name, pts, radii, key, seg=8, cap=True):
-    """Round tube through pts; radii is a number or a list."""
+def tube(name, pts, radii, key, seg=8, cap=True, bend=True):
+    """Round tube through pts; radii is a number or a list. bend: with finer() a few points become a smooth curve."""
     pts = [Vector(p) for p in pts]
     if not hasattr(radii, "__len__"):
         radii = [radii] * len(pts)
+    if FINE["on"]:
+        if bend and 3 <= len(pts) <= 12:
+            pts, radii = curve(pts, radii)
+        if max(radii) >= .005:
+            seg = {5: 6, 6: 8, 8: 12, 10: 16}.get(seg, seg)
     rings, up = [], None
     for i, p in enumerate(pts):
         d = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
@@ -267,11 +323,90 @@ def tube(name, pts, radii, key, seg=8, cap=True):
 
 
 def blob(name, center, scale, key, sub=2, rot=None):
+    if FINE["on"] and (sub == 2 and min(scale) > .02 or sub == 1 and min(scale) > .012):
+        sub += 1
     bm = bmesh.new()
     bmesh.ops.create_icosphere(bm, subdivisions=sub, radius=1)
     ob = link(name, bm, key)
     ob.data.transform(Matrix.Diagonal((*scale, 1)))
     return place(ob, center, rot)
+
+
+def bolt(at, r, key="stone@metal", axis="Z", face=1):
+    """A hexagonal head on its washer. face: which way along the axis it looks."""
+    d = Vector((axis == "X", axis == "Y", axis == "Z")) * face
+    at = Vector(at)
+    return [cyl("washer", at + d * r * .10, r * 1.45, r * .22, key, axis, 10), cyl("head", at + d * r * .50, r, r * .75, key, axis, 6)]
+
+
+def rivets(a, b, n, r, key, squash=(1, 1, 1)):
+    """A row of round heads from a to b."""
+    a, b = Vector(a), Vector(b)
+    return [blob("rivet", a + (b - a) * (i / max(1, n - 1)), [r * k for k in squash], key, 1) for i in range(n)]
+
+
+def masonry(face, u0, u1, z0, z1, keys, rng, out=1, course=.27, long=.52, holes=(), deep=.07, axis="Y", gap=.018):
+    """A wall of stones in courses, set in front of a plain one. The wall lies at y = face (axis Y) or x = face (axis X)
+    and looks toward out. holes: (u0, u1, z0, z1) left open."""
+    stones, z = [], z0
+    while z < z1 - .05:
+        h = min(course * rng.uniform(.75, 1.25), z1 - z)
+        if z1 - z - h < course * .45:
+            h = z1 - z
+        u = u0 - rng.uniform(0, long * .6)
+        while u < u1:
+            w = long * rng.uniform(.55, 1.45)
+            spans = [(max(u, u0), min(u + w, u1))]
+            for a, b, c, d in holes:
+                if z + h > c + .02 and z < d - .02:
+                    spans = [q for s, e in spans for q in ((s, min(e, a)), (max(s, b), e))]
+            for s, e in spans:
+                if e - s < .07:
+                    continue
+                t = deep * rng.uniform(.75, 1.25)
+                at, size = ((s + e) / 2, face + out * (t / 2 - .02), z + h / 2), (e - s - gap, t, h - gap)
+                if axis == "X":
+                    at, size = (at[1], at[0], at[2]), (size[1], size[0], size[2])
+                stones.append(box("stone", at, size, keys[rng.randrange(len(keys))], .022, -1, rot=(rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-.8, .8))))
+            u += w
+        z += h
+    return stones
+
+
+def roof_tiles(x0, x1, eaves, ridge, keys, rng, wide=.235, long=.40):
+    """Rows of hollow clay tiles from the eaves to the ridge, both (y, z). Every other column lies open side up below."""
+    a, b = Vector((0, *eaves)), Vector((0, *ridge))
+    along = (b - a).normalized()
+    up = Vector((1, 0, 0)).cross(along)
+    up = up if up.z > 0 else -up
+    cols, rows = round((x1 - x0) / wide), math.ceil((b - a).length / long)
+    wide, step = (x1 - x0) / cols, (b - a).length / rows
+    meshes = {k: bmesh.new() for k in keys}
+    arc = np.linspace(0, math.pi, 7)
+    for c in range(cols):
+        for r in range(rows):
+            bm = meshes[keys[rng.randrange(len(keys))]]
+            foot = Vector((x0 + (c + .5) * wide + rng.uniform(-.006, .006), 0, 0)) + a + along * (r * step - .05 + rng.uniform(-.012, .012)) + up * .05
+            rings = []
+            for t, rad, lift in ((0, .60, .035), (0, .50, .030), (0, .60, .035), (step + .07, .50, .0)):
+                rings.append([foot + along * t + up * (lift + math.sin(q) * wide * rad * .82) + Vector((-math.cos(q) * wide * rad, 0, 0)) for q in arc])
+            lip, inner, top, end = [[bm.verts.new(p) for p in ring] for ring in rings]
+            for p, q in ((inner, lip), (top, end)):
+                for i in range(len(arc) - 1):
+                    f = bm.faces.new((p[i], p[i + 1], q[i + 1], q[i]))
+                    f.normal_update()
+                    want = -along if q is lip else (f.calc_center_median() - foot - along * (step / 2)).normalized()
+                    if f.normal.dot(want) < 0:
+                        f.normal_flip()
+    out = []
+    for k, bm in meshes.items():
+        me = bpy.data.meshes.new("tiles")
+        bm.to_mesh(me)
+        bm.free()
+        ob = bpy.data.objects.new("tiles", me)
+        bpy.context.scene.collection.objects.link(ob)
+        out.append(paint(ob, k))
+    return out
 
 
 WHEEL_R, WHEEL_W = .44, .12  # radius and half the width of the truck's wheels
@@ -280,34 +415,112 @@ WHEEL_R, WHEEL_W = .44, .12  # radius and half the width of the truck's wheels
 def wheel(s, at, metal="stone"):
     """Parts of a road wheel turning around X, its face toward s (+1 or -1)."""
     R, W = .34, .105  # drawn at this size, then scaled
-    ps = [revolve("tire", [(-W * .75, .215), (-W, .245), (-W, .30), (-W * .72, .332), (W * .72, .332), (W, .30), (W, .245), (W * .75, .215)], "ink:-1", 32),
-          revolve("rimr", [(-W * .74, .20), (-W * .74, .222), (W * .80, .222), (W * .80, .20)], "cream", 28),
-          cyl("disc", (s * .045, 0, 0), .205, .02, "cream:-1", "X", 28),
-          cyl("cap", (s * .066, 0, 0), .075, .035, metal, "X", 20, .012)]
+    half = [(.073, .212), (.086, .218), (.098, .236), (.103, .243), (.101, .249), (.105, .268), (.104, .290), (.098, .308), (.092, .311), (.088, .320), (.074, .331),
+            (.043, .3335), (.041, .322), (.032, .322), (.030, .3345)]  # bulging side with two raised lines, shoulder, one groove
+    ps = [revolve("tire", [(-x, r) for x, r in half] + [(-.006, .335), (-.004, .325), (.004, .325), (.006, .335)] + half[::-1], "ink:-1", 28),
+          revolve("rimr", [(-W * .74, .204), (-W * .74, .222), (s * .083, .222), (s * .083, .204)] if s > 0 else [(-.083, .204), (-.083, .222), (W * .74, .222), (W * .74, .204)], "cream", 28),
+          revolve("dish", [(s * x, r) for x, r in ((.083, .224), (.089, .219), (.087, .210), (.074, .203), (.050, .197), (.034, .184), (.030, .166), (.034, .140), (.046, .122), (.052, .108), (.052, .070),
+                                                  (.040, .070), (.040, .104), (.030, .122), (.020, .140), (.018, .190), (.060, .210))], "cream:-1", 30),
+          cyl("hubd", (s * .054, 0, 0), .078, .022, "cream", "X", 24, .005), cyl("cap", (s * .072, 0, 0), .046, .034, metal, "X", 20, .010), blob("dome", (s * .088, 0, 0), (.010, .032, .032), metal, 2),
+          tube("valve", [(s * .046, 0, .182), (s * .070, 0, .178), (s * .080, 0, .170)], .005, metal, 6)]
     for k in range(8):
         a = 2 * math.pi * k / 8
-        ps.append(cyl("hole", (s * .056, .14 * math.cos(a), .14 * math.sin(a)), .024, .003, "ink", "X", 10))
-    for k in range(22):
-        a = 2 * math.pi * k / 22
+        ps.append(cyl("hole", (s * .0315, .153 * math.cos(a), .153 * math.sin(a)), .021, .006, "ink", "X", 14))
+        ps.append(revolve("holer", [(s * .030, .021), (s * .037, .022), (s * .036, .027), (s * .029, .028)], "cream", 14))
+        place(ps[-1], (0, .153 * math.cos(a), .153 * math.sin(a)))
+        a += math.pi / 8
+        ps.append(cyl("nut", (s * .060, .092 * math.cos(a), .092 * math.sin(a)), .0105, .018, metal, "X", 6))
+    for k in range(30):
+        a = 2 * math.pi * k / 30
         for side in (-1, 1):
-            b = a + (side > 0) * math.pi / 22
-            ps.append(box("lug", (side * .045, -.334 * math.sin(b), .334 * math.cos(b)), (.066, .055, .016), "ink:-1", rot=(math.degrees(b), 0, 0)))
+            b = a + (side > 0) * math.pi / 30
+            ps.append(box("lug", (side * .069, -.331 * math.sin(b), .331 * math.cos(b)), (.050, .044, .020), "ink:-1", 0, rot=(math.degrees(b), 0, 0)))
+            ps.append(box("lug2", (side * .100, -.308 * math.sin(b), .308 * math.cos(b)), (.012, .034, .034), "ink:-1", 0, rot=(math.degrees(b), side * -25, 0)))
     for o in ps:
         o.data.transform(Matrix.Diagonal((WHEEL_W / W, WHEEL_R / R, WHEEL_R / R, 1)))
     return [place(o, at) for o in ps]
+
+
+# --- every place has these two -----------------------------------------------
+def notice_board(solid, detail, n, x, y):
+    """Board with the prices in chalk above and three slips of paper below; it faces the road. n is the number of the place.
+    The game writes on it (Board.cs), at the empties. Returns the papers, separate because they come and go."""
+    W, H0, H1, H2, H3 = 1.76, .78, 1.32, 1.46, 2.16
+    for s in (-1, 1):
+        solid.append(box("npost", (x + s * (W / 2 + .07), y, 1.24), (.13, .13, 2.48), "umber@wood", .015, 1))
+        solid.append(box("nfoot", (x + s * (W / 2 + .07), y, .09), (.24, .24, .18), "taupe@rock", .03, 1))
+        for z in (H0, (H1 + H2) / 2, H3 + .075):
+            detail += bolt((x + s * (W / 2 + .07), y - .066, z), .013, "stone@metal", "Y", -1)
+        detail.append(box("nbrace", (x + s * (W / 2 + .07), y - .17, 2.33), (.06, .05, .34), "umber@wood", .008, 1, rot=(42, 0, 0)))
+        for k in range(9):  # laths of the little roof
+            detail.append(box("nlath", (x + (k - 4) * (W + .60) / 9, y + s * .165, 2.645), ((W + .60) / 9 - .012, .385, .022), ("rust@paint", "rust:-1@paint", "rust:1@paint")[(k * 2 + s) % 3], .005, -1, rot=(-s * 35, 0, 0)))
+    solid.append(box("nback", (x, y + .02, (H0 + H3) / 2), (W + .04, .06, H3 - H0 + .10), "ochre:-1@wood", .01, 1))
+    solid.append(prism("nroof", [(y - .34, 2.46), (y + .30, 2.46), (y + .30, 2.52), (y, 2.74), (y - .34, 2.52)], x - W / 2 - .30, x + W / 2 + .30, "rust:-1@paint"))
+    detail.append(box("chalk", (x, y - .015, (H2 + H3) / 2), (W, .02, H3 - H2), "ink:-1@flat"))
+    detail.append(box("cork", (x, y - .015, (H0 + H1) / 2), (W, .02, H1 - H0), "sand:-1@fabric"))
+    for z, h in ((H0 - .025, .05), ((H1 + H2) / 2, H2 - H1), (H3 + .075, .15)):
+        detail.append(box("nrail", (x, y - .03, z), (W + .02, .05, h), "ochre@wood", .008, 1))
+    detail.append(sign_text("FİYATLAR", (x, y - .062, H3 + .070), .125, "cream:3@paint"))
+    detail.append(sign_text("İLANLAR", (x, y - .062, (H1 + H2) / 2 - .005), .105, "cream:3@paint"))
+    detail.append(box("nledge", (x, y - .055, H2 + .008), (W, .07, .016), "ochre:1@wood"))
+    for k, key in ((.52, "cream:4@flat"), (.60, "rust:2@flat")):
+        detail.append(cyl("stick", (x + k, y - .06, H2 + .024), .008, .06, key, "X", 8))
+    empty(f"Board_{n}", (x, y - .026, H3 - .035))
+    papers = []
+    for k in range(3):
+        px, pz = x + (k - 1) * .57, (H0 + H1) / 2 - .005
+        papers.append(finish(join(f"Slip_{n}_{k}", [box("paper", (px, y - .029, pz), (.50, .006, .44), "cream:3@flat", 0, rot=(0, (1.2, -.9, .7)[k], 0)),
+                                                    cyl("pin", (px, y - .040, pz + .185), .014, .018, "rust@paint", "Y", 10, .004)]), 34))
+        empty(f"Job_{n}_{k}", (px, y - .034, pz))
+    return papers
+
+
+def fountain_stones(x, y, rng, key="stone"):
+    """Cut stones around the arch of a wall fountain whose front lies at y."""
+    out = []
+    for i in range(11):
+        q = math.pi * (i + .5) / 11
+        a, b = Vector((.50 * math.cos(q), 1.38 + .34 * math.sin(q))), Vector((.75 * math.cos(q), 1.55 + .42 * math.sin(q)))
+        d, m = b - a, (a + b) / 2
+        out.append(box("vous", (x + m.x, y - .02, m.y), (d.length - .01, .09 + .05 * (i == 5), .185 if 2 < i < 8 else .155), key + ("@rock", ":1@rock", ":-1@rock")[i % 3], .014, 1, rot=(0, -math.degrees(math.atan2(d.y, d.x)), 0)))
+    for s in (-1, 1):
+        for k in range(4):
+            z = .62 + k * .235
+            out.append(box("jambst", (x + s * .625, y - .02, z), (.235 + .012 * (k % 2), .09, .222), key + ("@rock", ":-1@rock", ":1@rock")[(k + (s > 0)) % 3], .014, 1))
+    out.append(revolve("rose", [(-.004, .030), (.012, .030), (.016, .050), (.004, .060), (-.004, .060)], "gold@metal", 20, "X"))
+    out[-1].data.transform(Matrix.Rotation(math.radians(-90), 4, "Z"))
+    place(out[-1], (x, y - .025, 1.02))
+    out += [cyl("tapst", (x, y - .13, 1.06), .012, .06, "gold@metal", "Z", 12), box("tapw", (x, y - .13, 1.092), (.085, .014, .012), "gold@metal", .005, 2)]
+    for r, z in ((.055, .512), (.10, .5115), (.16, .511)):  # rings where the water falls
+        out.append(place(revolve("ripple", [(-.001, r), (.002, r + .004), (-.001, r + .009)], "sage:3", 24, "Z"), (x, y - .27, z)))
+    return out
+
+
+def loading_place(solid, detail, n, x, y):
+    """Low platform where freight waits for the truck."""
+    for k in range(6):
+        solid.append(box("lboard", (x, y + (k - 2.5) * .33, .135), (2.10, .30, .04), ("ochre@wood", "ochre:1@wood", "ochre:-1@wood")[k % 3], .008, 1))
+    for s in (-1, 0, 1):
+        solid.append(box("lbeam", (x + s * .92, y, .075), (.12, 1.96, .09), "umber@wood", .008, 1))
+        for k in range(6):  # nails
+            for t in (-.08, .08):
+                detail.append(cyl("nail", (x + s * .92, y + (k - 2.5) * .33 + t, .156), .010, .004, "stone@metal", "Z", 8))
+    for s in (-1, 1):  # painted edge
+        detail.append(box("ledge", (x, y + s * .985, .135), (2.12, .03, .05), "wine@paint", .006, 1))
+    for k in range(4):
+        empty(f"Load_{n}_{k}", (x + (k % 2 - .5) * 1.0, y + (k // 2 - .5) * .94, .158))
 
 
 # --- lettering ---------------------------------------------------------------
 def sign_text(s, at, size, key, back=False):
     """Raised lettering that faces the road, or away from it."""
     ob = letters(s.replace("İ", "I"), size)
-    if "İ" in s:  # the font has no dotted capital, so the dot is added by hand
+    if "İ" in s:  # the font has no dotted capital, so the dots are added by hand
         left = min(v.co.x for v in ob.data.vertices)
         end = lambda t: extent(letters(t, size))
-        i = s.index("İ")
-        x = left + end(s[:i].replace("İ", "I") + "I") - extent(letters("I", size)) / 2
+        xs = [left + end(s[:i].replace("İ", "I") + "I") - extent(letters("I", size)) / 2 for i, c in enumerate(s) if c == "İ"]
         top = max(v.co.y for v in ob.data.vertices)
-        ob = join("text", [ob, cyl("dot", (x, top + size * .11, 0), size * .078, .024, key, seg=16)])
+        ob = join("text", [ob] + [cyl("dot", (x, top + size * .11, 0), size * .078, .024, key, seg=16) for x in xs])
     paint(ob, key)
     place(ob, at, (90, 0, 180 if back else 0))
     return ob
@@ -498,8 +711,29 @@ def openness(co, tri, points, normals, reach):
     return out
 
 
+def bevels(me):
+    """1 for faces that are nothing but a rounded edge: a narrow strip that bends between two far wider faces."""
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    out = np.zeros(len(bm.faces))
+    for i, f in enumerate(bm.faces):
+        area, sides = f.calc_area(), 0
+        for e in f.edges:
+            if len(e.link_faces) != 2 or not e.is_convex:
+                continue
+            other = e.link_faces[0] if e.link_faces[1] is f else e.link_faces[1]
+            long = max(e.calc_length(), 1e-6)
+            wide = area / long
+            if wide < .035 and other.calc_area() / long > 2.6 * wide and e.calc_face_angle(0) > math.radians(12):
+                sides += 1
+        out[i] = min(1, sides * (.8 if FINE["on"] else .5 if len(f.verts) > 3 else .6))
+    bm.free()
+    return out
+
+
 def dress(ob):
     me = ob.data
+    strip = bevels(me)
     keys = [m.name for m in me.materials]
     co, vi = column(me.vertices, "co", 3).astype(float), column(me.loops, "vertex_index", 1, np.int32)
     ln = column(me.corner_normals, "vector", 3).astype(float)
@@ -549,10 +783,15 @@ def dress(ob):
     h = np.clip((z - lo) / max(hi - lo, 1e-3), 0, 1)
     light = -.62 + 1.0 * h ** .8 - (1 - sky) * 2.1 * STYLE["shade"] + .85 * edge
 
+    worn = np.clip(strip[face] + .8 * edge, 0, 1)
+    dirty = np.clip(STYLE["dirt"] * (1.0 * np.clip(1 - h * 2.6, 0, 1) ** 1.4 + 1.3 * np.clip(.80 - sky, 0, 1) + .12), 0, 1) * np.clip(1.15 + ln[:, 2] * .3, 0, 1)
+    use = np.zeros((len(vi), 2))
     rgba = np.zeros((len(vi), 4))
     uv = np.zeros((len(vi), 2))
     frames = part_frames(co, part)
-    rel, nrm = np.einsum("ij,ikj->ik", co[vi], frames[part[vi]]), np.einsum("ij,ikj->ik", fn[face], frames[part[vi]])
+    # from the middle of each part: small numbers survive being stored in half the bits
+    centres = np.column_stack([np.bincount(part, co[:, k]) for k in range(3)]) / np.bincount(part)[:, None]
+    rel, nrm = np.einsum("ij,ikj->ik", co[vi] - centres[part[vi]], frames[part[vi]]), np.einsum("ij,ikj->ik", fn[face], frames[part[vi]])
     axis = np.argmax(np.abs(nrm) * [.98, 1, 1], 1)
     flip = np.sign(nrm[np.arange(len(axis)), axis])
     # looking along the part's short sides the grain runs along its long one
@@ -568,8 +807,10 @@ def dress(ob):
             c = hex_rgb(PALETTE[NAMES.index(name)][1])
             rgba[w, :3] = c + (np.where(f < 0, DARK, LIGHT) - c) * np.abs(f)
         rgba[w, 3] = surf + 16 * (base == "!Accent") + 32 * (base in ("!Glow", "!Tail", "!Lamp", "!LampFuel"))
+        shines = base in ("!Glow", "!Tail", "!Lamp", "!LampFuel") or base in CLEAR
+        use[w] = np.column_stack([worn[w] * WEARS.get(SURFACES[surf], 0), dirty[w] * SOILS.get(SURFACES[surf], 0)]) * (not shines)
         shift = part[vi[w]] * .37  # neighbours do not show the same spot
-        uv[w] = np.column_stack([u[w] / TILE[SURFACES[surf]] + shift, v[w] / TILE[SURFACES[surf]] + shift * 1.7])
+        uv[w] = np.column_stack([u[w] / TILE[SURFACES[surf]] + shift % 1, v[w] / TILE[SURFACES[surf]] + shift * 1.7 % 1])
 
     for a in list(me.color_attributes):
         me.color_attributes.remove(a)
@@ -578,6 +819,9 @@ def dress(ob):
     if not me.uv_layers:
         me.uv_layers.new(name="UVMap")
     me.uv_layers[0].data.foreach_set("uv", uv.astype(np.float32).ravel())
+    # second coordinates: how worn and how dirty each spot is, for Stylized.hlsl
+    (me.uv_layers.get("Use") or me.uv_layers.new(name="Use", do_init=False)).data.foreach_set("uv", use.astype(np.float32).ravel())
+    me.uv_layers.active_index = 0
 
     out = []
     for *_, base in info:

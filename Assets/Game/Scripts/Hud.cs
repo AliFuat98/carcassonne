@@ -18,22 +18,32 @@ namespace Yol
 
         VisualElement title, hud, pause, prompt, bagBox, crosshair, steamMenu, lanMenu, rumbleRow;
         ScrollView rooms, friends;
-        Label noRooms, message, promptText, hints, lan, count, key;
+        Label noRooms, message, promptText, keys, lan, key;
         TextField address;
-        Button host, join, mode, resume;
+        Button host, join, mode, resume, carryOn, leave;
+        Label saved, jobs;
+        SaveGame.Data save;
+        float sure; // until then a second press really starts a new journey
         bool paused, inMenu;
+        SkillBook book;
         Car noFuel;
         float nextList;
         readonly HashSet<CSteamID> called = new();
         /// Remembered between games. Without Steam only the local network works.
         static bool? lanChoice;
         public Texture2D[] Icons;
+        public SkillArt SkillArt;
+        public SkillBook Book => book;
         public Volume Post;
 
         class SlotView { public VisualElement Box, Icon; public Label Key, Amount; }
         readonly SlotView[] slots = new SlotView[Inventory.MaxSlots + 1]; // the last one shows both hands
-        VisualElement progress, progressFill, food, water, bladder, down;
-        Label held, downText, toast, carState, money;
+        class NeedView { public VisualElement Box, Cut; }
+        /// Food, water, toilet. Pictures: for each the empty shape, then the full one.
+        readonly NeedView[] needs = new NeedView[3];
+        public Texture2D[] NeedPictures;
+        VisualElement progress, progressFill, down;
+        Label held, downText, toast, carState;
         VisualElement balance, ball;
         Vignette vignette;
         static string note;
@@ -53,13 +63,14 @@ namespace Yol
             var root = GetComponent<UIDocument>().rootVisualElement;
             title = root.Q("title"); hud = root.Q("hud"); pause = root.Q("pause");
             prompt = root.Q("prompt"); key = root.Q<Label>("promptKey"); promptText = root.Q<Label>("promptText"); crosshair = root.Q("crosshair");
-            hints = root.Q<Label>("hints");
-            message = root.Q<Label>("message"); lan = root.Q<Label>("lan"); count = root.Q<Label>("count");
+            keys = root.Q<Label>("keys");
+            message = root.Q<Label>("message"); lan = root.Q<Label>("lan");
             address = root.Q<TextField>("address"); host = root.Q<Button>("host"); join = root.Q<Button>("join");
             progress = root.Q("progress"); progressFill = root.Q("progressFill"); held = root.Q<Label>("held"); toast = root.Q<Label>("toast");
-            bagBox = root.Q("bag"); food = root.Q("food"); water = root.Q("water"); bladder = root.Q("bladder");
+            bagBox = root.Q("bag");
+            for (int i = 0; i < needs.Length; i++) needs[i] = MakeNeed(root.Q("needs"), i);
             carState = root.Q<Label>("carState");
-            money = root.Q<Label>("money"); balance = root.Q("balance"); ball = root.Q("ball");
+            balance = root.Q("balance"); ball = root.Q("ball");
             down = root.Q("down"); downText = root.Q<Label>("downText");
             if (Post) Post.profile.TryGet(out vignette); // a copy, so the asset stays untouched
             for (int i = 0; i < slots.Length; i++) slots[i] = MakeSlot(root.Q("slots"), i);
@@ -68,7 +79,15 @@ namespace Yol
             steamMenu = root.Q("steamMenu"); lanMenu = root.Q("lanMenu"); mode = root.Q<Button>("mode");
             rooms = root.Q<ScrollView>("rooms"); friends = root.Q<ScrollView>("friends"); noRooms = root.Q<Label>("noRooms");
             if (!SteamRoom.Ready) GameSession.LastMessage ??= "Steam kapalı. Başka evdeki arkadaşlarınla oynamak için Steam'i aç, sonra \"Steam ile oyna\"ya bas.";
-            host.clicked += () => { if (Lan) GameSession.Instance.HostLan(); else GameSession.Instance.HostSteam(); };
+            carryOn = root.Q<Button>("carryOn"); saved = root.Q<Label>("saved"); jobs = root.Q<Label>("jobs");
+            save = SaveGame.Read();
+            Show(carryOn, save != null);
+            Show(saved, save != null);
+            host.EnableInClassList("button--primary", save == null);
+            host.EnableInClassList("button--second", save != null);
+            if (save != null) saved.text = About(save);
+            carryOn.clicked += () => Host(save);
+            host.clicked += NewGame;
             mode.clicked += SwitchMode;
             join.clicked += Join;
             address.RegisterCallback<NavigationSubmitEvent>(_ => Join(), TrickleDown.TrickleDown);
@@ -79,7 +98,30 @@ namespace Yol
             Bind(root.Q<Slider>("rumble"), root.Q<Label>("rumbleValue"), Options.Rumble, v => Options.Rumble = v);
             Bind(root.Q<Slider>("volume"), root.Q<Label>("volumeValue"), Options.Volume, v => Options.Volume = v);
             Bind(root.Q<Slider>("motion"), root.Q<Label>("motionValue"), Options.Motion, v => Options.Motion = v);
-            root.Q<Button>("leave").clicked += () => GameSession.Instance.Leave();
+            book = new SkillBook(root, SkillArt);
+            root.Q<Button>("skills").clicked += () => { SetPaused(false); book.Set(true); };
+            leave = root.Q<Button>("leave");
+            leave.clicked += () => GameSession.Instance.Leave();
+        }
+
+        static void Host(SaveGame.Data save)
+        {
+            if (Lan) GameSession.Instance.HostLan(save);
+            else GameSession.Instance.HostSteam(save);
+        }
+
+        void NewGame()
+        {
+            if (save != null && Time.unscaledTime > sure) { sure = Time.unscaledTime + 4; return; }
+            if (save != null) SaveGame.PutAside();
+            save = null;
+            Host(null);
+        }
+
+        static string About(SaveGame.Data s)
+        {
+            int minutes = Mathf.RoundToInt(s.Minutes);
+            return $"{(minutes < 60 ? $"{minutes} dakika" : $"{minutes / 60} saat {minutes % 60} dakika")} yolculuk\n{new DateTime(s.When).ToString("d MMMM HH:mm", ItemInfo.Turkish)}";
         }
 
         static void Bind(Slider slider, Label value, float now, Action<float> set)
@@ -119,7 +161,7 @@ namespace Yol
                 Show(v.Box, hands ? it : i < count);
                 v.Box.EnableInClassList("slot--on", hands || i == bag.Selected && !bag.Hands);
                 v.Icon.style.backgroundImage = it ? new StyleBackground(Icons[(int)it.Kind]) : new StyleBackground(StyleKeyword.None);
-                v.Amount.text = !it ? "" : it.Info.Goods ? $"%{it.Amount * 100:0}" : it.Info.Full == 1 ? "" : $"{it.Amount:0}{it.Info.Unit}";
+                v.Amount.text = !it ? "" : it.Info.Goods ? $"%{it.Amount * 100:0}" : it.Info.Full == 1 || it.Kind == ItemKind.Cash ? "" : it.Kind == ItemKind.Tools ? it.Amount.ToString("0.#", ItemInfo.Turkish) : $"{it.Amount:0}{it.Info.Unit}";
             }
             Show(held, now);
             if (!now) return;
@@ -153,6 +195,7 @@ namespace Yol
             inMenu = menu;
         }
 
+        /// The keys that matter right now. Shown next to the pause panel.
         static string Hints(Player p)
         {
             bool pad = GameInput.UsingPad;
@@ -161,27 +204,50 @@ namespace Yol
                 return pad ? $"Sağ çubukla yer seç   {N("LB")} {N("RB")} çevir   {N("X")} koy" : "Fareyle yer seç   R ya da fare tekerleği çevirir   E koy";
             if (p.Bed)
                 return p.Rider.Holding ? pad ? $"{N("X")} basılı tut   Sağ çubukla yükü geri it" : "E basılı tut   Fareyle yükü geri it"
-                    : pad ? $"{N("X")} basılı: yükü tut   {N("B")} kaldır   {N("Y")} kayış" : $"E basılı: yükü tut   Sol tık kaldır   F kayış ({p.Bed.Cargo.FreeStraps} boşta)";
+                    : pad ? $"{N("X")} basılı: yükü tut   {N("B")} kaldır   {N("Y")} kayış" : $"E basılı: yükü tut   Sol tık kaldır   F kayış ({p.Bed.Cargo.FreeStraps} boşta)   Boşluk: kenardan atla";
+            string page = p.Skills.AnyPoints ? "yeni ustalık seç" : "ustalıklar";
+            if (!p.Car && p.NearBed)
+                return pad ? $"Kasaya çıkmak için ona doğru yürürken {N("A")} ile zıpla" : "Kasaya çıkmak için ona doğru yürürken Boşluk ile zıpla";
             if (!p.Car)
-                return pad ? $"Sol çubuk yürü   Çubuğa bas koş   {N("LB")} {N("RB")} eşya seç" + (p.Inventory.Bag ? "   Sol ok çantayı bırak" : "")
-                    : p.Inventory.Bag ? "WASD yürü   Shift koş   1-6 eşya seç   B çantayı bırak   Esc menü" : "WASD yürü   Shift koş   1-2 eşya seç   Esc menü";
+                return pad ? $"Sol çubuk yürü   Çubuğa bas koş   {N("LB")} {N("RB")} eşya seç" + (p.Inventory.Bag ? "   Sol ok çantayı bırak" : "") + $"   Görünüm {page}"
+                    : (p.Inventory.Bag ? "WASD yürü   Shift koş   1-6 eşya seç   B çantayı bırak" : "WASD yürü   Shift koş   1-2 eşya seç") + $"   Tab {page}   Esc menü";
             if (p.SeatIndex != 0) return $"İnmek için kapıyı aç, dışarı bak ve {(pad ? N("X") + " tuşuna" : "E'ye")} bas";
             return pad ? $"{N("RT")} gaz   {N("LT")} fren / geri   {N("A")} el freni   {N("Y")} motor   Yukarı ok düzelt"
                 : "W gaz   S fren / geri   A D direksiyon   Boşluk el freni   F motor   R düzelt";
         }
 
-        static void Bar(VisualElement e, float percent, bool urgent)
+        NeedView MakeNeed(VisualElement row, int i)
         {
-            e.style.width = Length.Percent(Mathf.Clamp(percent, 0, 100));
-            e.EnableInClassList("need__fill--urgent", urgent);
+            VisualElement Part(VisualElement parent, string look, Texture2D picture = null)
+            {
+                var e = new VisualElement { pickingMode = PickingMode.Ignore };
+                e.AddToClassList(look);
+                if (picture) e.style.backgroundImage = new StyleBackground(picture);
+                parent.Add(e);
+                return e;
+            }
+            var box = Part(row, "need");
+            Part(box, "need__shape", NeedPictures[i * 2]);
+            var cut = Part(box, "need__cut");
+            Part(cut, "need__fill", NeedPictures[i * 2 + 1]);
+            return new NeedView { Box = box, Cut = cut };
+        }
+
+        /// The picture is faint while there is nothing to do about it.
+        static void Level(NeedView v, float percent, bool matters, bool urgent)
+        {
+            v.Cut.style.height = Length.Percent(Mathf.Lerp(8, 92, percent / 100)); // the shapes keep a little off the edge of their pictures
+            v.Box.EnableInClassList("need--matters", matters);
+            v.Box.EnableInClassList("need--urgent", urgent);
         }
 
         void ShowNeeds(Needs n)
         {
             bool blink = Mathf.Repeat(Time.unscaledTime, .8f) < .4f;
-            Bar(food, n.Food, n.Food < Needs.Low && blink);
-            Bar(water, n.Water, n.Water < Needs.Low && blink);
-            Bar(bladder, n.Bladder, n.Bladder > Needs.Urgent && blink);
+            Level(needs[0], n.Food, n.Food < 50, n.Food < Needs.Low && blink);
+            Level(needs[1], n.Water, n.Water < 50, n.Water < Needs.Low && blink);
+            Level(needs[2], 100, n.Bladder > 65, n.Bladder > Needs.Urgent && blink);
+            Show(needs[2].Box, n.Bladder > 50); // nobody asks before that
             Show(down, n.Down);
             if (n.Down)
             {
@@ -212,6 +278,7 @@ namespace Yol
         {
             paused = on;
             if (!on) return;
+            leave.text = GameSession.Instance.IsHost ? "Kaydet ve çık" : "Oyundan ayrıl";
             called.Clear();
             nextList = 0;
             if (!GameSession.Instance.OnSteam) lan.text = GameSession.Instance.IsHost ? $"Arkadaşların şu adrese katılsın: {GameSession.LanAddress()}" : "Oyunu kuran kişiye bağlısın.";
@@ -222,21 +289,28 @@ namespace Yol
             var s = GameSession.Instance;
             var p = Player.Local;
             bool playing = p;
-            if (!playing) paused = false;
+            if (!playing)
+            {
+                paused = false;
+                book.Set(false);
+            }
+            else if (book.Open && (GameInput.MenuPressed || GameInput.BookPressed || GameInput.BackPressed)) book.Set(false);
             else if (GameInput.MenuPressed) SetPaused(!paused);
             else if (paused && GameInput.BackPressed) SetPaused(false);
+            else if (!paused && GameInput.BookPressed) book.Set(true);
             GameInput.Watch();
-            FocusMenu(!playing || paused, playing ? resume : host);
+            FocusMenu(!playing || paused || book.Open, !playing ? save != null ? carryOn : host : book.Open ? book.First : resume);
             Show(rumbleRow, Gamepad.current != null);
 
-            var wanted = playing && !paused ? CursorLockMode.Locked : CursorLockMode.None;
+            var wanted = playing && !paused && !book.Open ? CursorLockMode.Locked : CursorLockMode.None;
             if (GameInput.Override != null) wanted = CursorLockMode.None;
             if (UnityEngine.Cursor.lockState != wanted) UnityEngine.Cursor.lockState = wanted;
             UnityEngine.Cursor.visible = wanted == CursorLockMode.None;
 
             Show(title, !playing);
-            Show(hud, playing);
+            Show(hud, playing && !book.Open);
             Show(pause, paused);
+            if (playing) book.Show(p.Skills);
             Show(friends, s.OnSteam);
             if (Time.unscaledTime >= nextList && SteamRoom.Ready)
             {
@@ -252,12 +326,13 @@ namespace Yol
                 mode.SetEnabled(!s.Connecting);
                 rooms.SetEnabled(!s.Connecting);
                 host.SetEnabled(!s.Connecting);
+                carryOn.SetEnabled(!s.Connecting);
+                host.text = save == null ? "Oyun kur" : Time.unscaledTime < sure ? "Eski yolculuk silinsin mi?" : "Yeni yolculuk";
                 join.SetEnabled(!s.Connecting);
                 message.text = s.Busy ?? GameSession.LastMessage ?? "";
                 return;
             }
 
-            count.text = $"{Player.All.Count} / {GameSession.MaxPlayers} kişi";
             ShowPrompt(p);
             crosshair.EnableInClassList("crosshair--active", p.PromptUsable);
             Show(progress, p.Progress > 0);
@@ -266,7 +341,7 @@ namespace Yol
             ShowNeeds(p.Needs);
             Show(toast, note != null && Time.unscaledTime < noteUntil);
             toast.text = note;
-            money.text = $"Kasa: {Trade.Instance.Money} lira";
+            if (paused) jobs.text = JobsTaken();
             ShowBalance(p);
             if (p.Car)
             {
@@ -276,7 +351,14 @@ namespace Yol
             string trouble = p.Ride ? Trouble(p.Ride) : null;
             Show(carState, trouble != null);
             carState.text = trouble;
-            hints.text = Hints(p);
+            if (paused) keys.text = Hints(p).Replace("   ", "\n");
+        }
+
+        static string JobsTaken()
+        {
+            var f = Freight.Instance;
+            var taken = Enumerable.Range(0, f.Slots).Select(f.At).Where(j => j.Taken).Select(j => $"{j.Text}, {j.Arrived} teslim edildi").ToList();
+            return taken.Count == 0 ? "Alınmış iş yok. İlanlar her yerleşimin panosunda." : "Alınan işler\n" + string.Join("\n", taken);
         }
 
         /// What is wrong with the car, one line each, or null.

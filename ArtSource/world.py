@@ -1,393 +1,133 @@
-"""Terrain, vegetation, props and their placement. Run: blender -b -P ArtSource/world.py -- [--preview path]"""
-import json, os, random, sys
+"""Vegetation and props, the ground in pieces, and where everything stands. The shape of the land is in land.py.
+
+Run: blender -b -P ArtSource/world.py -- [--preview path] [--only ground]
+Writes Props.fbx, World.json, and for each piece of 200 m: Resources/World/<x>_<z>.bytes (mesh, scenery, grass; read by
+Land.cs) and <x>_<z>_map.png (its colours, painted by several Blenders at once)."""
+import json, os, random, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import *
+from land import *
 
 reset()
 rng = random.Random(7)
-SIZE, CELLS, CHUNKS = 480.0, 160, 5
-
-
-# --- noise ------------------------------------------------------------------------
-def vnoise(x, y, seed, period=None):
-    """Smooth value noise in 0..1; tiles when period is given."""
-    xi, yi = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
-    fx, fy = x - xi, y - yi
-    fx, fy = fx * fx * fx * (fx * (fx * 6 - 15) + 10), fy * fy * fy * (fy * (fy * 6 - 15) + 10)
-
-    def h(a, b):
-        if period:
-            a, b = a % period, b % period
-        n = (a * 374761393 + b * 668265263 + seed * 1442695041) & 0xFFFFFFFF
-        n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
-        return ((n ^ (n >> 16)) & 0xFFFF) / 65535.0
-    a, b, c, d = h(xi, yi), h(xi + 1, yi), h(xi, yi + 1), h(xi + 1, yi + 1)
-    return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy
-
-
-def fbm(x, y, seed, octaves=4):
-    s, a, t = 0, 1, 0
-    for o in range(octaves):
-        s = s + a * vnoise(x * 2 ** o + 13.7 * o, y * 2 ** o - 7.1 * o, seed + o)
-        t += a
-        a *= .5
-    return s / t
-
-
-def sstep(a, b, x):
-    t = np.clip((x - a) / (b - a), 0, 1)
-    return t * t * (3 - 2 * t)
-
-
-# --- road loop -----------------------------------------------------------------------
-TH = np.linspace(0, 2 * math.pi, 1441)[:-1]
-RR = 104 + 24 * np.sin(2 * TH + .6) + 15 * np.sin(3 * TH + 1.9)
-RX, RY = RR * np.cos(TH), RR * np.sin(TH)
-
-
-def road_dist(x, y):
-    """Distance to the centre line and index of the nearest road point (polar search window)."""
-    sh = x.shape
-    x, y = x.ravel(), y.ravel()
-    i0 = np.round((np.arctan2(y, x) % (2 * math.pi)) / (2 * math.pi) * 1440).astype(int)
-    best, idx = np.full(x.shape, 1e9), np.zeros(x.shape, int)
-    for o in range(-132, 133, 4):
-        i = (i0 + o) % 1440
-        d = (RX[i] - x) ** 2 + (RY[i] - y) ** 2
-        m = d < best
-        best[m], idx[m] = d[m], i[m]
-    for o in (-3, -2, -1, 1, 2, 3):
-        i = (idx + o) % 1440
-        d = (RX[i] - x) ** 2 + (RY[i] - y) ** 2
-        m = d < best
-        best[m], idx[m] = d[m], i[m]
-    return np.sqrt(best).reshape(sh), idx.reshape(sh)
-
-
-def raw_height(x, y):
-    r = np.sqrt(x * x + y * y)
-    h = 9.0 * (fbm(x / 95, y / 95, 3, 3) - .5) + 1.5 * (fbm(x / 26, y / 26, 9, 2) - .5)
-    rim = sstep(158, 236, r)
-    return h + rim * (30 + 26 * fbm(x / 60, y / 60, 21, 3))
-
-
-k = np.hanning(121)
-RH = raw_height(RX, RY)
-RH = np.convolve(np.concatenate([RH[-60:], RH, RH[:60]]), k / k.sum(), "valid")
-
-
-# --- two flat lots on the outer side of the road: petrol station and village -----------------
-# The road between them is closed, so the way from one to the other is the long one, about 570 m.
-STATION_I, VILLAGE_I, CLOSED_I = 1240, 1020, 1128
-
-
-class Lot:
-    def __init__(self, i):
-        x, y = RX[i + 2] - RX[i - 2], RY[i + 2] - RY[i - 2]
-        self.i, self.x, self.y = i, x / math.hypot(x, y), y / math.hypot(x, y)  # along the road
-        self.at = (RX[i] + self.y * 13.5, RY[i] - self.x * 13.5)
-
-    def outside(self, x, y):
-        """Distance outside its rectangle, 0 inside."""
-        a = np.abs((x - self.at[0]) * self.x + (y - self.at[1]) * self.y) - 10.5
-        b = np.abs((x - self.at[0]) * self.y - (y - self.at[1]) * self.x + 1.0) - 10
-        return np.hypot(np.maximum(a, 0), np.maximum(b, 0))
-
-    def pose(self):
-        """For Unity."""
-        return dict(x=round(float(-self.at[0]), 3), y=round(float(RH[self.i]) - .06, 3), z=round(float(-self.at[1]), 3), yaw=round(math.degrees(math.atan2(self.y, -self.x)), 2))
-
-
-STATION, VILLAGE = LOTS = Lot(STATION_I), Lot(VILLAGE_I)
-
-
-def lot(x, y):
-    return np.minimum(STATION.outside(x, y), VILLAGE.outside(x, y))
-
-
-def height(x, y):
-    d, i = road_dist(x, y)
-    w = 1 - sstep(4.5, 17, d)
-    h = raw_height(x, y) * (1 - w) + (RH[i] - .06) * w
-    for l in LOTS:
-        p = (1 - sstep(0, 9, l.outside(x, y))) * sstep(3.5, 6.5, d)
-        h = h * (1 - p) + (RH[l.i] - .06) * p
-    return h
-
-
-SPAWN_I = 1440 * 5 // 8
-SP = np.array([RX[SPAWN_I], RY[SPAWN_I]])
-
-lin = np.linspace(-SIZE / 2, SIZE / 2, CELLS + 1)
-GX, GY = np.meshgrid(lin, lin)
-GH = height(GX, GY)
-
-
-def ground(x, y):
-    """Height of the actual triangulated surface."""
-    s = SIZE / CELLS
-    u, v = (x + SIZE / 2) / s, (y + SIZE / 2) / s
-    i, j = min(int(u), CELLS - 1), min(int(v), CELLS - 1)
-    u, v = u - i, v - j
-    a, b, c, d = GH[j, i], GH[j, i + 1], GH[j + 1, i + 1], GH[j + 1, i]
-    return a + (b - a) * u + (c - b) * v if u >= v else a + (c - d) * u + (d - a) * v
-
-
-# --- road surface -------------------------------------------------------------------------
-# Too fine for the 3 m terrain grid, so the cells under the road are split FINE times (see terrain chunks).
-FINE, ROAD_EDGE = 8, 3.9
-road_rng = random.Random(11)  # its own dice, so the rest of the world stays put
-HOLES, PUDDLES, HUMPS = [], [], []  # (x, y, radius, depth), same, (road index, height)
-
-
-def beside(q, off):
-    q %= 1440
-    dx, dy = RX[(q + 2) % 1440] - RX[q - 2], RY[(q + 2) % 1440] - RY[q - 2]
-    l = math.hypot(dx, dy)
-    return RX[q] - dy / l * off, RY[q] + dx / l * off
-
-
-def plain(q, room):
-    """Away from the station and the village, where people walk and park."""
-    x, y = RX[q % 1440], RY[q % 1440]
-    return float(lot(np.array([x]), np.array([y]))[0]) > 9 + room
-
-
-# The loop in 24 stretches: smooth ones to breathe, then rough ones. Steps along it are about half a metre.
-for part in range(24):
-    q0, kind = part * 60, "smooth holes smooth hump puddle holes smooth hump".split()[part % 8]
-    if kind == "holes":
-        for _ in range(7):
-            q, r = q0 + road_rng.randrange(4, 56), road_rng.uniform(.55, .95)
-            if plain(q, 0):
-                HOLES.append((*beside(q, road_rng.choice((-1, 1)) * road_rng.uniform(.3, 1.9)), r, r * road_rng.uniform(.15, .20)))
-    elif kind == "hump":
-        q = q0 + road_rng.randrange(15, 45)
-        if plain(q, 0):
-            HUMPS.append((q, road_rng.uniform(.11, .15)))
-    elif kind == "puddle":
-        for lo, hi in ((6, 22), (36, 54)):
-            q = q0 + road_rng.randrange(lo, hi)
-            if not plain(q, 2):
-                continue
-            PUDDLES.append((*beside(q, road_rng.choice((-1, 1)) * road_rng.uniform(.5, 1.0)), road_rng.uniform(1.5, 1.9), .16))
-
-
-def pits(x, y):
-    """Depth of holes and puddles, metres."""
-    h = np.zeros(x.shape)
-    for px, py, r, depth in HOLES + PUDDLES:
-        q = np.hypot(x - px, y - py) / r
-        h = np.maximum(h, depth * (1 - sstep(.30, 1.0, q)))
-    return h
-
-
-def surface(x, y):
-    """Height of the road's own shape above the smooth terrain."""
-    d, _ = road_dist(x, y)
-    mask = (1 - sstep(2.9, ROAD_EDGE, d))
-    calm = sstep(2, 8, lot(x, y))
-    h = .095 * (fbm(x / 1.9, y / 1.9, 120, 2) - .5) + .13 * (fbm(x / 6.5, y / 6.5, 130, 2) - .5)
-    h = h - .035 * np.exp(-((d - .8) / .30) ** 2) * (.5 + fbm(x / 14, y / 14, 140, 2))
-    for q, height in HUMPS:
-        tx, ty = beside(q, 1)
-        nx, ny = tx - RX[q], ty - RY[q]
-        along, across = (x - RX[q]) * ny - (y - RY[q]) * nx, (x - RX[q]) * nx + (y - RY[q]) * ny
-        h = h + height * np.exp(-(along / .62) ** 2) * (np.abs(across) < 6) * (np.abs(along) < 4)
-    return (h - pits(x, y)) * mask * calm
+OUT = os.path.join(ROOT, "Assets", "Game", "Resources", "World")
+os.makedirs(OUT, exist_ok=True)
+WIDE = SIZE / CHUNKS  # metres of a piece
 
 
 # --- ground texture -----------------------------------------------------------------------
-def ground_texture(n=2048):
-    c = (np.arange(n) + .5) / n * SIZE - SIZE / 2
-    x, y = np.meshgrid(c, c)
-    d, _ = road_dist(x, y)
+def paint(x, y, things, canopy=False):
+    """Colours of the ground at these points (Blender frame), bare earth in alpha. things: x, y, radius, strength of the
+    soft shade under what stands there. canopy: seen from far away, trees are part of the ground."""
+    which, d, _, edge = nearest(x, y)
     jitter = fbm(x / 3.2, y / 3.2, 40, 3) - .5
     big = fbm(x / 48, y / 48, 50, 3) + jitter * .16
     mid = fbm(x / 11, y / 11, 60, 3) + jitter * .20
-    col = lambda *a: swatch(*a)[None, None, :]
-    img = np.zeros((n, n, 3)) + col("moss", -1)
+    img = np.zeros((*x.shape, 3), np.float32) + swatch("moss", -1).astype(np.float32)
 
     def lay(mask, c_):
         nonlocal img
-        img = img + (c_ - img) * mask[..., None]
-    lay(sstep(.50, .56, big), col("olive", 1))
-    lay(sstep(.40, .34, big), col("gold"))
-    lay(sstep(.62, .66, mid) * .75, col("moss"))
-    lay(sstep(.36, .32, mid) * .65, col("olive"))
-    lay(sstep(.71, .73, mid) * .7, col("sand"))
+        img += (np.asarray(c_, np.float32) - img) * mask[..., None].astype(np.float32)
+    lay(sstep(.50, .56, big), swatch("olive", 1))
+    lay(sstep(.40, .34, big), swatch("gold"))
+    lay(sstep(.62, .66, mid) * .75, swatch("moss"))
+    lay(sstep(.36, .32, mid) * .65, swatch("olive"))
+    lay(sstep(.71, .73, mid) * .7, swatch("sand"))
     # exposed earth and rock on slopes
-    gy, gx = np.gradient(GH, SIZE / CELLS)
-    slope = np.sqrt(gx ** 2 + gy ** 2)
-    u = np.clip((x + SIZE / 2) / SIZE * CELLS, 0, CELLS - 1e-6)
-    v = np.clip((y + SIZE / 2) / SIZE * CELLS, 0, CELLS - 1e-6)
-    i, j = u.astype(int), v.astype(int)
-    fu, fv = u - i, v - j
-    sl = (slope[j, i] * (1 - fu) + slope[j, i + 1] * fu) * (1 - fv) + (slope[j + 1, i] * (1 - fu) + slope[j + 1, i + 1] * fu) * fv
-    sl = sl + jitter * .25
-    lay(sstep(.46, .54, sl), col("terra", -1))
-    lay(sstep(.68, .76, sl), col("taupe"))
-    lay(sstep(.95, 1.02, sl), col("stone"))
-    # road: soft shoulder, packed dirt, two worn tracks, grassy crown
-    e = d + jitter * 1.9
-    lay(sstep(4.7, 3.7, e) * .85, col("gold", 1))
-    lay(sstep(3.5, 3.0, e), col("sand"))
-    lay(sstep(.75, .35, np.abs(d - 1.05) + jitter * .5) * .85, col("gold", 1))
-    lay(sstep(.50, .22, d + jitter * 1.1) * .6, col("moss", -1))
-    # trodden earth around the station and across to the road
-    o = lot(x, y) + jitter * 3
-    lay(sstep(2.6, 1.6, o) * .9 * sstep(2.9, 3.4, d), col("gold", 1))
-    lay(sstep(1.4, .6, o) * sstep(2.9, 3.4, d), col("sand"))
-    lay(sstep(.66, .69, mid) * sstep(3.2, 2.4, e) * .5, col("sand", 1))
+    sl = np.hypot(grid(SLOPE_X, x, y), grid(SLOPE_Y, x, y)) + jitter * .25
+    sl = sl + (big - .5) * .5
+    lay(sstep(.48, .58, sl), swatch("ochre"))
+    lay(sstep(.62, .72, sl), swatch("terra", -1))
+    lay(sstep(.80, .90, sl), swatch("taupe"))
+    lay(sstep(1.0, 1.10, sl), swatch("stone"))
+    # road: soft shoulder, packed dirt, the lines wheels follow, a grassy crown on the tracks
+    e = edge + jitter * 1.9
+    lay(sstep(1.3, .3, e) * .85, swatch("gold", 1))
+    lay(sstep(.1, -.4, e), swatch("sand"))
+    lay(sstep(.42, .10, ruts(which, d) + jitter * .5) * .85 * (edge < 0), swatch("gold", 1))
+    lay(sstep(.50, .22, d + jitter * 1.1) * .6 * (which > 0), swatch("moss", -1))
+    # trodden earth around the buildings and across to the road
+    o = built(x, y) + jitter * 3
+    lay(sstep(2.6, 1.6, o) * .9 * sstep(-.5, 0, edge), swatch("gold", 1))
+    lay(sstep(1.4, .6, o) * sstep(-.5, 0, edge), swatch("sand"))
+    lay(sstep(.66, .69, mid) * sstep(-.2, -1.0, e) * .5, swatch("sand", 1))
     # holes: worn darker earth. puddles: a damp rim around the water
-    near = d < ROAD_EDGE
-    hole = np.zeros(x.shape)
-    hole[near] = pits(x[near], y[near]) + jitter[near] * .05
-    lay(sstep(.004, .02, hole) * .7, col("sand", 2))
-    lay(sstep(.03, .055, hole) * .9, col("gold"))
-    lay(sstep(.075, .12, hole) * .85, col("ochre"))
-    wet = np.full(x.shape, 9.0)
-    for px, py, r, _ in PUDDLES:
-        wet[near] = np.minimum(wet[near], np.hypot(x[near] - px, y[near] - py) / r)
-    lay(sstep(1.45, 1.05, wet + jitter * .5) * .9, col("ochre"))
-    lay(sstep(1.10, .95, wet + jitter * .3) * .8, col("umber"))
+    near = edge < .5
+    if near.any():
+        nx, ny = x[near], y[near]
+        hole, wet = np.zeros(x.shape), np.full(x.shape, 9.0)
+        hole[near] = pits(nx, ny) + jitter[near] * .05
+        lay(sstep(.004, .02, hole) * .7, swatch("sand", 2))
+        lay(sstep(.03, .055, hole) * .9, swatch("gold"))
+        lay(sstep(.075, .12, hole) * .85, swatch("ochre"))
+        for px, py, r, _ in close(PUDDLES, nx, ny, 3):
+            wet[near] = np.minimum(wet[near], np.hypot(nx - px, ny - py) / r)
+        lay(sstep(1.45, 1.05, wet + jitter * .5) * .9, swatch("ochre"))
+        lay(sstep(1.10, .95, wet + jitter * .3) * .8, swatch("umber"))
+    step = abs(x[0, 1] - x[0, 0])
+    for tx, ty, r, k, *leaf in things:  # columns run down along x, rows up along y
+        i0, i1 = (int((x[0, 0] - tx + s * r) / step) for s in (-1, 1))
+        j0, j1 = (int((ty - y[0, 0] + s * r) / step) for s in (-1, 1))
+        i0, j0, i1, j1 = max(i0, 0), max(j0, 0), min(i1 + 2, x.shape[1]), min(j1 + 2, x.shape[0])
+        if i0 >= i1 or j0 >= j1:
+            continue
+        part = np.s_[j0:j1, i0:i1]
+        q = np.hypot(x[part] - tx, y[part] - ty) / r
+        if canopy and leaf:
+            img[part] += (leaf[0].astype(np.float32) - img[part]) * ((1 - sstep(.45, 1, q)) * .8)[..., None].astype(np.float32)
+        else:
+            img[part] += (DARK.astype(np.float32) - img[part]) * ((1 - sstep(.25, 1, q)) * k)[..., None].astype(np.float32)
     # alpha: bare earth and road take the gritty tile of the texture sheet, the rest the grassy one
-    bare = np.maximum.reduce([sstep(4.3, 3.6, e), sstep(.44, .52, sl), sstep(2.0, 1.2, o)])
-    return np.dstack([img, bare * 255])
+    bare = np.maximum.reduce([sstep(.9, .2, e), sstep(.48, .58, sl), sstep(2.0, 1.2, o)])
+    return np.clip(np.round(np.dstack([img, bare * 255])), 0, 255).astype(np.uint8)
 
 
-GROUND = ground_texture()  # written at the end, once it is known what stands on it
-
-# --- terrain chunks ----------------------------------------------------------------------------
-gy, gx = np.gradient(GH, SIZE / CELLS)
-per, STEP = CELLS // CHUNKS, SIZE / CELLS
-mid = lin[:-1] + STEP / 2
-split = road_dist(*np.meshgrid(mid, mid))[0] < ROAD_EDGE + STEP * .71 + .05  # [row, column]
-
-
-def fine_point(I, J):
-    """Position and normal at a point of the fine grid. Without road shape it lies exactly on the coarse triangles."""
-    x, y = I * STEP / FINE - SIZE / 2, J * STEP / FINE - SIZE / 2
-    a, b = min(I // FINE, CELLS - 1), min(J // FINE, CELLS - 1)
-    u, v = I / FINE - a, J / FINE - b
-    sx, sy = (((g[b, a] * (1 - u) + g[b, a + 1] * u) * (1 - v) + (g[b + 1, a] * (1 - u) + g[b + 1, a + 1] * u) * v) for g in (gx, gy))
-    return x, y, ground(x, y), sx, sy
+def shade_under(items):
+    """What paint() has to know about everything that stands on the ground."""
+    out = []
+    for o in items:
+        r, k = {"Pine": (1.9, .34), "Broa": (1.9, .30), "Popl": (1.3, .30), "Rock": (1.0, .40), "Bush": (1.0, .36)}.get(o["kind"][:4], (0, 0))
+        if r:
+            leaf = LEAF.get(o["kind"])
+            out.append((-o["x"], -o["z"], r * o["scale"] * (2.1 if o["kind"] == "Rock_C" else 1), k, *([shade_of(leaf, -.8)] if leaf else [])))
+    return out
 
 
-for cj in range(CHUNKS):
-    for ci in range(CHUNKS):
-        ids, fs = {}, []
+LEAF = {"Pine_A": "teal", "Pine_B": "teal", "Broad_A": "olive", "Broad_B": "gold", "Broad_C": "terra", "Poplar": "moss"}
 
-        def vert(I, J):
-            return ids.setdefault((I, J), len(ids))
-        for j in range(cj * per, (cj + 1) * per):
-            for i in range(ci * per, (ci + 1) * per):
-                n = FINE if split[j, i] else 1
-                s = FINE // n
-                for q in range(n):
-                    for p in range(n):
-                        I, J = i * FINE + p * s, j * FINE + q * s
-                        a, b, c, d = vert(I, J), vert(I + s, J), vert(I + s, J + s), vert(I, J + s)
-                        fs += [(a, b, c), (a, c, d)]
-        P = np.array([fine_point(I, J) for I, J in ids])
-        X, Y, E = P[:, 0], P[:, 1], .12
-        lift = surface(X, Y)
-        nx = P[:, 3] + (surface(X + E, Y) - surface(X - E, Y)) / (2 * E)
-        ny = P[:, 4] + (surface(X, Y + E) - surface(X, Y - E)) / (2 * E)
-        vs = [(float(x), float(y), float(z)) for x, y, z in zip(X, Y, P[:, 2] + lift)]
-        ns = [Vector((-a, -b, 1)).normalized() for a, b in zip(nx, ny)]
-        me = bpy.data.meshes.new(f"Terrain_{ci}_{cj}")
-        me.from_pydata(vs, [], fs)
-        uv = me.uv_layers.new(name="UVMap")
-        for l in me.loops:
-            v = vs[l.vertex_index]
-            uv.data[l.index].uv = ((v[0] + SIZE / 2) / SIZE, (v[1] + SIZE / 2) / SIZE)
-        me.polygons.foreach_set("use_smooth", [True] * len(fs))
-        me.normals_split_custom_set_from_vertices(ns)
-        ob = bpy.data.objects.new(me.name, me)
-        bpy.context.scene.collection.objects.link(ob)
-        m = bpy.data.materials.get("Ground") or bpy.data.materials.new("Ground")
-        me.materials.append(m)
-m.use_nodes = True
-ground_picture = m.node_tree.nodes.new("ShaderNodeTexImage")
-m.node_tree.links.new(ground_picture.outputs["Color"], m.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
-m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 1
 
-# --- water in the puddles ------------------------------------------------------------------------
-water = []
-for n, (px, py, r, depth) in enumerate(PUDDLES):
-    level = ground(px, py) - .055
-    ring = [2 * math.pi * k / 28 for k in range(28)]
-    me = bpy.data.meshes.new(f"Water_{n}")
-    me.from_pydata([(px, py, level)] + [(px + r * 1.02 * math.cos(a), py + r * 1.02 * math.sin(a), level) for a in ring], [],
-                   [(0, k + 1, (k + 1) % 28 + 1) for k in range(28)])
-    me.uv_layers.new(name="UVMap")
-    me.materials.append(bpy.data.materials.get("Water") or bpy.data.materials.new("Water"))
-    bpy.context.scene.collection.objects.link(bpy.data.objects.new(me.name, me))
-    water.append(dict(x=round(-px, 2), y=round(level, 2), z=round(-py, 2), w=round(r * .85, 2)))
-print("ROAD", len(HOLES), "holes", len(HUMPS), "humps", len(PUDDLES), "puddles", int(split.sum()), "fine cells")
+def piece(cx, cz):
+    """Middle of a piece in the Blender frame. Pieces are counted along Unity's axes."""
+    return SIZE / 2 - (cx + .5) * WIDE, SIZE / 2 - (cz + .5) * WIDE
 
-# --- grass, one mesh per terrain chunk -------------------------------------------------------------
-GRASS, PATCH = ["moss", "moss:1", "olive:1", "gold:1", "moss:-1"], 20  # patches of 24 m, small enough to leave out when far
-tufts = [[] for _ in range(PATCH * PATCH)]
-pts = np.array([(rng.uniform(-190, 190), rng.uniform(-190, 190)) for _ in range(19000)])
-dens = fbm(pts[:, 0] / 17, pts[:, 1] / 17, 77, 2)
-rd, _ = road_dist(pts[:, 0], pts[:, 1])
-for (x, y), q, d in zip(pts, dens, rd):
-    keep = sstep(.40, .62, q) * (1 if d < 45 else .45)
-    if d < 3.7 or math.hypot(x, y) > 190 or rng.random() > keep:
-        continue
-    ci, cj = int((x + SIZE / 2) / SIZE * PATCH), int((y + SIZE / 2) / SIZE * PATCH)
-    tufts[cj * PATCH + ci].append((x, y))
-for n, ts in enumerate(tufts):
-    if not ts:
-        continue
-    vs, fs, cs = [], [], []
-    for x, y in ts:
-        s, c = rng.uniform(.7, 1.35), rng.randrange(len(GRASS))
-        bare = lot(x, y) < .8  # still draws its random numbers, so the rest of the world stays put
-        for b in range(6):
-            a = rng.uniform(0, 6.28)
-            r = rng.uniform(.02, .16) * s
-            px, py = x + r * math.cos(a), y + r * math.sin(a)
-            z = ground(px, py) - .03
-            h, w, lean = rng.uniform(.16, .34) * s, .027 * s, rng.uniform(.04, .15) * s
-            if bare:
-                continue
-            sx, sy = -math.sin(a) * w, math.cos(a) * w
-            lx, ly = math.cos(a) * lean, math.sin(a) * lean
-            i = len(vs)
-            vs += [(px - sx, py - sy, z), (px + sx, py + sy, z), (px + sx * .7 + lx * .4, py + sy * .7 + ly * .4, z + h * .6),
-                   (px - sx * .7 + lx * .4, py - sy * .7 + ly * .4, z + h * .6), (px + lx, py + ly, z + h)]
-            fs += [(i, i + 1, i + 2, i + 3), (i + 3, i + 2, i + 4)]
-            cs += [c, c]
-    if not vs:
-        continue
-    me = bpy.data.meshes.new(f"Grass_{n}")
-    me.from_pydata(vs, [], fs)
-    me.uv_layers.new(name="UVMap")
-    col = me.color_attributes.new("Color", "BYTE_COLOR", "CORNER")
-    for p in me.polygons:
-        nme, tone = parse(GRASS[cs[p.index]])
-        for l in p.loop_indices:  # dark at the root, light at the tip
-            rgb = shade_of(nme, tone + (-1.6, -1.6, .3, .3, 1.5)[me.loops[l].vertex_index % 5]) / 255
-            col.data[l].color_srgb = (*rgb, 0)
-        p.use_smooth = True
-    me.normals_split_custom_set_from_vertices([(0, 0, 1)] * len(vs))
-    fm = bpy.data.materials.get("Foliage")
-    if not fm:
-        fm = final_mat("Palette").copy()
-        fm.name = "Foliage"
-    me.materials.append(fm)
-    # the pivot in the middle of the patch, so its distance to the camera means something
-    mid = Vector(((n % PATCH + .5) * SIZE / PATCH - SIZE / 2, (n // PATCH + .5) * SIZE / PATCH - SIZE / 2, ts and ground(*ts[0])))
-    me.transform(Matrix.Translation(-mid))
-    ob = bpy.data.objects.new(me.name, me)
-    ob.location = mid
-    bpy.context.scene.collection.objects.link(ob)
-export(os.path.join(ART, "Models", "Terrain.fbx"))
-terrain_objs = [o for o in bpy.data.objects]
 
+def spread(x0, y0, wide, n):
+    """The middles of n x n pixels, first row at the far end of Unity's z, first column at the low end of its x."""
+    c = (np.arange(n) + .5) / n * wide
+    return np.meshgrid(x0 + wide / 2 - c, y0 - wide / 2 + c)
+
+
+if "--paint" in sys.argv:  # one of several painters, see below
+    share, painters = int(arg("--paint")), int(arg("--of"))
+    with open(arg("--things")) as f:
+        things = shade_under(json.load(f))
+    # the big ones take longest, so they are dealt out first
+    jobs = [(2048, None)]
+    for cz in range(CHUNKS):
+        for cx in range(CHUNKS):
+            px, py = piece(cx, cz)
+            qx, qy = np.meshgrid(px + np.linspace(-.5, .5, 21) * WIDE, py + np.linspace(-.5, .5, 21) * WIDE)
+            edge = nearest(qx, qy)[3].min()
+            jobs.append((1024 if edge < 25 else 512 if edge < 110 else 256, (cx, cz)))
+    jobs.sort(key=lambda j: -j[0])
+    for n, at in jobs[share::painters]:
+        if at is None:
+            write_png(os.path.join(OUT, "Far_map.png"), paint(*spread(0, 0, SIZE, n), things, True))
+            continue
+        px, py = piece(*at)
+        write_png(os.path.join(OUT, f"{at[0]}_{at[1]}_map.png"), paint(*spread(px, py, WIDE, n), [t for t in things if abs(t[0] - px) < WIDE / 2 + 5 and abs(t[1] - py) < WIDE / 2 + 5]))
+    bpy.ops.wm.quit_blender()
+    sys.exit()
 
 # --- props ----------------------------------------------------------------------------------------------
 def rough(ob, amt, freq, seed):
@@ -398,7 +138,7 @@ def rough(ob, amt, freq, seed):
     return ob
 
 
-style(None, None, 1.3, .9, umber="bark", taupe="bark", stone="rock", ochre="wood", gold="wood", cream="flat", wine="flat", ink="flat")
+style(None, None, 1.3, .9, dirt=.35, umber="bark", taupe="bark", stone="rock", ochre="wood", gold="wood", cream="flat", wine="flat", ink="flat")
 
 
 def crown(leaf):
@@ -494,25 +234,51 @@ def jump():
     return ps
 
 
-def barrier():
-    """Closed road: a striped board on two trestles."""
-    ps = []
-    for x in (-1.1, 1.1):
-        for s in (-1, 1):
-            ps.append(box("leg", (x, s * .20, .52), (.08, .06, 1.12), "ochre", .01, 1, rot=(s * 20, 0, 0)))
-    for z, h in ((.98, .26), (.52, .16)):
-        for k in range(9):
-            ps.append(box("b", (-1.36 + k * .34, -.10 if z > .9 else -.24, z), (.338, .04, h), "wine" if k % 2 else "cream:2", .006, 1))
+def fingers(*boards):
+    """A post at a junction. boards: name of the place, direction in degrees (Blender frame, 0 along x)."""
+    ps = [box("p", (0, 0, 1.25), (.12, .12, 2.9), "umber:1", .015, 1), prism("cap", [(-.10, 2.70), (.10, 2.70), (0, 2.82)], -.10, .10, "umber")]
+    for k, (name, a) in enumerate(boards):
+        z, key = 2.45 - k * .34, ("cream", "gold", "sand")[k % 3]
+        long = .30 + .155 * len(name)
+        one = [prism("arm", [(.05, z - .14), (long, z - .14), (long + .16, z), (long, z + .14), (.05, z + .14)], -.022, .022, key, "Y")]
+        for back in (False, True):
+            one.append(sign_text(name, (.02 + long / 2 + .06, .024 if back else -.024, z), .20, "ink", back))
+        for x in (.12, long - .06):
+            for s in (-1, 1):
+                one.append(cyl("nail", (x, s * .024, z + .09), .011, .008, "stone", "Y", 8))
+        ps += [place(o, (0, 0, 0), (0, 0, a)) for o in one]
     return ps
 
 
-for o in list(bpy.data.objects):
-    o.hide_set(True)
+def way(q, sign):
+    """Direction of the main road from a point, one way or the other."""
+    t = MAIN.along(q, 8) * sign
+    return math.degrees(math.atan2(t[1], t[0]))
+
+
+def uphill(road, i, to):
+    d = road.p[road.wrap(i + to)] - road.p[i]
+    return math.degrees(math.atan2(d[1], d[0]))
+
+
+def puddle():
+    bm = bmesh.new()
+    bmesh.ops.create_circle(bm, cap_ends=True, segments=28, radius=1.02)
+    ob = link("w", bm)
+    ob.data.materials.append(bpy.data.materials.get("Water") or bpy.data.materials.new("Water"))
+    return ob
+
+
 props = {
     "Pine_A": pine(7.5, 5, "teal", 1), "Pine_B": pine(5.4, 4, "teal", 4), "Broad_A": broad(5.6, "olive", 2),
     "Broad_B": broad(4.6, "gold", 5), "Broad_C": broad(5.0, "terra", 8), "Poplar": poplar(8.6, "moss", 3),
     "Rock_A": rock(1, (.9, .7, .55)), "Rock_B": rock(2, (.55, .62, .42)), "Rock_C": rock(5, (1.7, 1.3, 1.25)),
-    "Bush_A": bush("olive", 1), "Bush_B": bush("moss", 4), "Fence": fence(), "Sign": sign(), "Ramp": jump(), "Barrier": barrier(),
+    "Bush_A": bush("olive", 1), "Bush_B": bush("moss", 4), "Fence": fence(), "Sign": sign(), "Ramp": jump(),
+    # which way to what, at every junction
+    "Fingers_0": fingers(("BENZİN", way(FORKS["Village"], 1)), ("KÖY", way(FORKS["Village"], -1)), ("YAYLA", uphill(HILL, 0, 50))),
+    "Fingers_1": fingers(("KASABA", way(FORKS["Town"], 1)), ("BENZİN", way(FORKS["Town"], -1)), ("YAYLA", uphill(HILL, HILL.n - 1, -50))),
+    "Fingers_2": fingers(("KÖY", way(FORKS["Farm"], 1)), ("ÇİFTLİK", way(FORKS["Farm"], -1)), ("YAYLA", uphill(SPUR, 0, 50))),
+    "Fingers_3": fingers(("YAYLA", uphill(HILL, fork, 60)), ("KÖY", uphill(HILL, fork, -60)), ("ÇİFTLİK", uphill(SPUR, SPUR.n - 1, -60))),
 }
 final = []
 for n, ps in props.items():
@@ -520,25 +286,25 @@ for n, ps in props.items():
     ob = finish(join(n, ps), 80 if leafy else 40, weighted=not leafy, normals=round_crown if n[:4] in ("Broa", "Popl", "Bush") else None)
     final.append(ob)
     print(f"  {n}: {tris([ob])}")
-bpy.ops.object.select_all(action="DESELECT")
-stash = {o.name: o.data for o in terrain_objs}
-for o in terrain_objs:
-    bpy.data.objects.remove(o)
-export(os.path.join(ART, "Models", "Props.fbx"))
+water = puddle()
+water.name = water.data.name = "Puddle"
+if arg("--only") != "ground":
+    export(os.path.join(ART, "Models", "Props.fbx"))
 
 # --- placement (Unity coordinates) ---------------------------------------------------------------------
-out, taken = [], []
+out, spots = [], {}
+
+
+def room(x, y, rad):
+    """Nothing else stands here."""
+    i, j = int(x // 8), int(y // 8)
+    return all((x - a) ** 2 + (y - b) ** 2 > (rad + c) ** 2 for u in (-1, 0, 1) for v in (-1, 0, 1) for a, b, c in spots.get((i + u, j + v), ()))
 
 
 def put(kind, x, y, yaw=None, scale=1.0, sink=.05, rad=1.0, z=None):
-    taken.append((x, y, rad))
-    out.append(dict(kind=kind, x=round(-x, 3), y=round((ground(x, y) if z is None else z) - sink, 3), z=round(-y, 3),
+    spots.setdefault((int(x // 8), int(y // 8)), []).append((x, y, rad))
+    out.append(dict(kind=kind, x=round(-float(x), 3), y=round(float(ground(x, y) if z is None else z) - sink, 3), z=round(-float(y), 3),
                     yaw=round(rng.uniform(0, 360) if yaw is None else yaw, 1), scale=round(scale, 3)))
-
-
-def free(x, y, rad, road):
-    d = float(road_dist(np.array([x]), np.array([y]))[0][0])
-    return d > road and all((x - a) ** 2 + (y - b) ** 2 > (rad + c) ** 2 for a, b, c in taken)
 
 
 def heading(dx, dy):
@@ -546,100 +312,172 @@ def heading(dx, dy):
     return math.degrees(math.atan2(-dx, -dy))
 
 
-def tangent(i):
-    dx, dy = RX[(i + 2) % 1440] - RX[i - 2], RY[(i + 2) % 1440] - RY[i - 2]
-    l = math.hypot(dx, dy)
-    return dx / l, dy / l
+# homes: their front faces the road
+for l, kind in HOMES:
+    put(kind, *l.at, l.pose()["yaw"], 1, 0, 6, l.h)
+# fingerposts, plain signs, fences along the road
+for n, (road, q) in enumerate(((MAIN, FORKS["Village"]), (MAIN, FORKS["Town"]), (MAIN, FORKS["Farm"]), (HILL, fork))):
+    side = 1 if np.dot(road.beside(q, 5) - road.p[q], road.p[q]) < 0 else -1
+    if n == 3:  # across from the track that comes in
+        side = -1 if np.dot(road.beside(q, 5) - road.p[q], bend(F, 0, 1)) > 0 else 1
+    p = road.beside(q + (0 if n == 3 else 16), (road.half + 1.5) * side)
+    put(f"Fingers_{n}", *p, 0, 1, .05, 1)
+for f, n, side in ((.045, 14, 1), (.17, 16, -1), (.30, 12, 1), (.405, 18, 1), (.51, 12, -1), (.585, 10, 1), (.70, 16, -1), (.77, 12, 1), (.89, 14, -1), (.965, 10, 1)):
+    i = at_share(f)
+    for k in range(n):
+        q = i + int(k * 3.2 / SPACE)
+        p, t = MAIN.beside(q, (MAIN.half + 3.2) * side), MAIN.along(q)
+        if min(r.near(p[:1], p[1:])[0][0] - r.half for r in ROADS) > 2 and built(p[:1], p[1:])[0] > 3:
+            put("Fence", *p, heading(*t) + 90, 1, 0, 1.4)
+for f in (.145, .265, .43, .56, .80, .95):
+    q = at_share(f)
+    put("Sign", *MAIN.beside(q, -(MAIN.half + 1.6)), heading(*MAIN.along(q)) + 180, 1, .05, 1)
+put("Ramp", *(MAIN.beside(at_share(.60), -46) if np.hypot(*MAIN.beside(at_share(.60), -46)) < np.hypot(*MAIN.p[at_share(.60)]) else MAIN.beside(at_share(.60), 46)), 40, 1, .05, 5)
+for px, py, r, depth in PUDDLES:
+    put("Puddle", px, py, 0, r, .055, .1)
+
+dice = np.random.default_rng(7)
+for kinds, count, rad, gap, thr, lim, clear in (
+        (["Pine_A", "Pine_B", "Pine_A", "Broad_A"], 4300, 2.0, 5.0, .53, 735, 3.5),
+        (["Broad_A", "Broad_B", "Broad_C", "Poplar", "Broad_B"], 900, 2.6, 4.0, 0, 640, 3.5),
+        (["Rock_C"], 230, 2.2, 6.0, 0, 760, 1.5), (["Rock_A", "Rock_B", "Rock_B"], 1000, .8, 1.6, 0, 740, 1.5),
+        (["Bush_A", "Bush_B"], 1500, .8, 1.6, .42, 660, 1.5)):
+    done = 0
+    while done < count:
+        x, y = dice.uniform(-lim, lim, (2, 20000))
+        good = (np.hypot(x, y) < lim) & (fbm(x / 60, y / 60, 91, 2) > thr) & (nearest(x, y)[3] > gap) & (built(x, y) > clear)
+        for px, py in zip(x[good], y[good]):
+            if done < count and room(px, py, rad):
+                put(rng.choice(kinds), px, py, None, rng.uniform(.8, 1.25), .08, rad)
+                done += 1
+KINDS = sorted({o["kind"] for o in out})
+from collections import Counter
+print("PLACED", len(out), Counter(o["kind"] for o in out))
+
+# --- tufts of grass: only where somebody comes past ---------------------------------------------------------
+x, y = dice.uniform(-SIZE / 2, SIZE / 2, (2, 420000))
+edge = nearest(x, y)[3]
+keep = sstep(.40, .62, fbm(x / 17, y / 17, 77, 2)) * np.where(edge < 40, 1, .4)
+good = (edge > .4) & (edge < 80) & (built(x, y) > .8) & (dice.random(x.size) < keep)
+x, y = x[good], y[good]
+TUFTS = np.zeros(x.size, dtype=[("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("scale", "<f4"), ("tone", "<i4")])
+TUFTS["x"], TUFTS["y"], TUFTS["z"], TUFTS["scale"], TUFTS["tone"] = -x, ground(x, y) - .03, -y, dice.uniform(.7, 1.35, x.size), dice.integers(0, 5, x.size)
+print("TUFTS", x.size)
+
+# --- the ground in pieces ----------------------------------------------------------------------------------------
+per = CELLS // CHUNKS
+mid = lin[:-1] + STEP / 2
+split = nearest(*np.meshgrid(mid, mid))[3] < .5 + STEP * .71 + .05  # [row, column]
+SKIRT = 8.0  # hides the gap to a neighbour that shows less detail
 
 
-# fences and signs follow the road
-for start, n, side in ((SPAWN_I - 60, 13, 1), (260, 10, -1), (520, 12, 1), (1180, 9, 1)):
-    i = float(start)
-    for _ in range(n):
-        q = int(i) % 1440
-        tx, ty = tangent(q)
-        x, y = RX[q] - ty * 6.2 * side, RY[q] + tx * 6.2 * side
-        put("Fence", x, y, heading(tx, ty) + 90, 1, 0, 1.4)
-        i += 3.2 / (np.hypot(RX[(q + 1) % 1440] - RX[q], RY[(q + 1) % 1440] - RY[q]))
-for q in (SPAWN_I + 34, 330, 700, 1080):
-    q %= 1440
-    tx, ty = tangent(q)
-    put("Sign", RX[q] + ty * 5.0, RY[q] - tx * 5.0, heading(tx, ty) + 180, 1, .05, 1)
-for x, y, a in ((18, -30, 40), (-34, 22, 200)):
-    put("Ramp", x, y, a, 1, .05, 5)
+def corners(i, j, s):
+    """Four corners of squares of s fine cells, against the clock."""
+    return np.stack([np.stack([i, j], -1), np.stack([i + s, j], -1), np.stack([i + s, j + s], -1), np.stack([i, j + s], -1)], 1)
 
-# a rockfall closes the short way: across the road, up the slope and some way into the valley
-for off in np.arange(-34, 30, 3.1):
-    x, y = beside(CLOSED_I, off)
-    k = rng.uniform(1.15, 1.6)
-    put("Rock_C", x + rng.uniform(-.6, .6), y + rng.uniform(-.6, .6), None, k, .25, 2)
-for i in (CLOSED_I - 16, CLOSED_I + 16):
-    tx, ty = tangent(i)
-    for off in (-1.7, 1.7):
-        x, y = beside(i, off)
-        put("Barrier", x, y, heading(tx, ty) + (180 if i < CLOSED_I else 0), 1, .02, 2)
 
-grove = lambda x, y: float(fbm(np.array([x / 38]), np.array([y / 38]), 91, 2)[0])
-for kinds, count, rad, road, thr, lim in (
-        (["Pine_A", "Pine_B", "Pine_A", "Broad_A"], 250, 2.0, 9, .55, 205),
-        (["Broad_A", "Broad_B", "Broad_C", "Poplar", "Broad_B"], 85, 2.6, 8, .0, 180),
-        (["Rock_C"], 22, 2.2, 10, 0, 195), (["Rock_A", "Rock_B", "Rock_B"], 120, .8, 5.5, 0, 195),
-        (["Bush_A", "Bush_B"], 170, .8, 5.5, .42, 190)):
-    done = tries = 0
-    while done < count and tries < 9000:
-        tries += 1
-        x, y = rng.uniform(-lim, lim), rng.uniform(-lim, lim)
-        if math.hypot(x, y) > lim or grove(x, y) < thr or not free(x, y, rad, road):
-            continue
-        put(rng.choice(kinds), x, y, None, rng.uniform(.8, 1.25), .08, rad)
-        done += 1
+def mesh(quads, simple, box_, rise):
+    """Vertices, normals and three lists of corners: the surface, its skirt, the simpler version with its skirt.
+    quads: corners in fine cells. simple: the same for the version seen from far away, or None. box_: the piece's rim."""
+    key = lambda q: q[..., 1] * (CELLS * FINE + 1) + q[..., 0]
+    keys, face = np.unique(key(quads), return_inverse=True)
+    face = face.reshape(-1, 4)
+    I, J = keys % (CELLS * FINE + 1), keys // (CELLS * FINE + 1)
+    X, Y = I * STEP / FINE - SIZE / 2, J * STEP / FINE - SIZE / 2
+    Z, gx, gy, E = ground(X, Y), grid(SLOPE_X, X, Y), grid(SLOPE_Y, X, Y), .12
+    if rise:
+        on = nearest(X, Y)[3] < .8
+        a, b = X[on], Y[on]
+        Z[on] += surface(a, b)
+        gx[on] += (surface(a + E, b) - surface(a - E, b)) / (2 * E)
+        gy[on] += (surface(a, b + E) - surface(a, b - E)) / (2 * E)
+    N = np.stack([-gx, -gy, np.ones(len(X))], -1)
+    P, N = np.stack([X, Y, Z], -1), N / np.linalg.norm(N, axis=1, keepdims=True)
+    tris = lambda f: np.concatenate([f[:, [0, 1, 2]], f[:, [0, 2, 3]]])
+    low = lambda i: i + len(X)  # every corner once more, further down; the unused ones are thrown out below
 
-out = [o for o in out if lot(-o["x"], -o["z"]) > (3.5 if o["kind"][:4] in ("Pine", "Broa", "Popl") else 1.5)]
+    def skirt(every):
+        fs = []
+        for axis, at, turn in ((J, box_[1], False), (I, box_[2], False), (J, box_[3], True), (I, box_[0], True)):
+            along = I if axis is J else J
+            rim = np.flatnonzero((axis == at) & (along % every == 0))
+            rim = rim[np.argsort(along[rim])]
+            a, b = (rim[1:], rim[:-1]) if turn else (rim[:-1], rim[1:])
+            fs.append(np.stack([low(a), low(b), b, a], -1))
+        return tris(np.concatenate(fs))
+    lists = [tris(face), skirt(1)]
+    if simple is not None:
+        lists += [np.concatenate([tris(np.searchsorted(keys, key(simple))), skirt(FINE)])]
+    P, N = np.concatenate([P, P - [0, 0, SKIRT]]), np.concatenate([N, N])
+    used, new = np.unique(np.concatenate([l.ravel() for l in lists]), return_inverse=True)
+    ends = np.cumsum([l.size for l in lists])[:-1]
+    P, N = P[used], N[used]
+    lists = [l[::-1].astype("<u2") for l in np.split(new, ends)]  # Unity's triangles turn the other way
+    assert len(P) < 65536, len(P)
+    v = np.zeros(len(P), dtype=[("p", "<f4", 3), ("n", "i1", 4)])
+    v["p"], v["n"][:, :3] = P[:, [0, 2, 1]] * [-1, 1, -1], np.round(N[:, [0, 2, 1]] * [-127, 127, -127])
+    return v, lists
+
+
+def blob(v, lists, things, tufts):
+    """See Land.Read in Land.cs."""
+    head = np.array([len(v), *(len(l) for l in lists), *([0] * (3 - len(lists))), len(things), len(tufts)], "<i4").tobytes()
+    body = b"".join(l.tobytes() for l in lists)
+    return head + v.tobytes() + body + b"\0" * (-len(body) % 4) + things.tobytes() + tufts.tobytes()
+
+
+ITEM = [("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("yaw", "<f4"), ("scale", "<f4"), ("kind", "<i4")]
+items = np.array([(o["x"], o["y"], o["z"], o["yaw"], o["scale"], KINDS.index(o["kind"])) for o in out], ITEM)
+where = lambda a: np.clip(((np.stack([a["x"], a["z"]]) + SIZE / 2) // WIDE).astype(int), 0, CHUNKS - 1)
+item_at, tuft_at = where(items), where(TUFTS)
+total, triangles = 0, []
+with open(os.path.join(OUT, "Far.bytes"), "wb") as far_file:
+    for cz in range(CHUNKS):
+        for cx in range(CHUNKS):
+            ci, cj = CHUNKS - 1 - cx, CHUNKS - 1 - cz  # Unity's axes run the other way
+            j, i = (g.ravel() for g in np.mgrid[cj * per:(cj + 1) * per, ci * per:(ci + 1) * per])
+            fine = split[j, i]
+            p, q = np.meshgrid(np.arange(FINE), np.arange(FINE))
+            rim = [ci * per * FINE, cj * per * FINE, (ci + 1) * per * FINE, (cj + 1) * per * FINE]
+            whole = corners(i * FINE, j * FINE, FINE)
+            small = corners((i[fine][:, None] * FINE + p.ravel()).ravel(), (j[fine][:, None] * FINE + q.ravel()).ravel(), 1)
+            v, lists = mesh(np.concatenate([whole[~fine], small]), whole, rim, True)
+            here = (item_at[0] == cx) & (item_at[1] == cz)
+            data = blob(v, lists, items[here], TUFTS[(tuft_at[0] == cx) & (tuft_at[1] == cz)])
+            with open(os.path.join(OUT, f"{cx}_{cz}.bytes"), "wb") as f:
+                f.write(data)
+            total += len(data)
+            triangles.append(len(lists[0]) // 3)
+            wide = 4  # squares of 12.5 m for the version that is always there
+            j, i = (g.ravel() * wide * FINE for g in np.mgrid[cj * per // wide:(cj + 1) * per // wide, ci * per // wide:(ci + 1) * per // wide])
+            far_file.write(blob(*mesh(corners(i, j, wide * FINE), None, rim, False), items[:0], TUFTS[:0]))
+print(f"PIECES {total / 1e6:.1f} MB, triangles {sum(triangles)}, most {max(triangles)}")
+
 # the lorry waits in the village yard, its nose toward the open side of the road
-PARK = (VILLAGE.at[0] - VILLAGE.y * 5.2 - VILLAGE.x * .5, VILLAGE.at[1] + VILLAGE.x * 5.2 - VILLAGE.y * .5)
-tx, ty = -VILLAGE.x, -VILLAGE.y
-wp = [(round(-RX[i], 2), round(float(RH[i]), 2), round(-RY[i], 2)) for i in range(0, 1440, 12)]
-data = dict(spawn=dict(x=float(-PARK[0]), y=float(ground(*PARK)), z=float(-PARK[1]), yaw=heading(tx, ty)), station=STATION.pose(), village=VILLAGE.pose(),
-            road=[dict(x=a, y=b, z=c) for a, b, c in wp], puddles=water, items=out)
+VILLAGE = LOTS[0]
+PARK = VILLAGE.at + np.array([-VILLAGE.y, VILLAGE.x]) * 5.2 - np.array([VILLAGE.x, VILLAGE.y]) * .5
+nose = MAIN.along(VILLAGE.i)  # toward the petrol station
+dots = lambda road: [dict(x=round(-float(p[0]), 2), y=round(float(h), 2), z=round(-float(p[1]), 2)) for p, h in zip(road.p[::12], road.h[::12])]
+data = dict(size=SIZE, pieces=CHUNKS, kinds=KINDS, spawn=dict(x=float(-PARK[0]), y=float(ground(*PARK)), z=float(-PARK[1]), yaw=heading(*nose)),
+            places=[l.pose() for l in LOTS], yards=[dict(l.pose(), w=float(l.half[0]), d=float(l.half[1])) for l, _ in HOMES], rough=ROUGH // 12,
+            roads=[dict(closed=r.closed, half=r.half, points=dots(r)) for r in ROADS],
+            puddles=[dict(x=round(-float(x), 2), y=round(float(ground(x, y)) - .055, 2), z=round(-float(y), 2), w=round(r * .85, 2)) for x, y, r, _ in PUDDLES])
 with open(os.path.join(ART, "World.json"), "w") as f:
     json.dump(data, f, separators=(",", ":"))
 
-# --- soft contact shade on the ground under everything that stands there --------------------------------
-n = len(GROUND)
-for o in out:
-    r_, k_ = {"Pine": (1.9, .34), "Broa": (1.9, .30), "Popl": (1.3, .30), "Rock": (1.0, .40), "Bush": (1.0, .36)}.get(o["kind"][:4], (0, 0))
-    r_ *= o["scale"] * (2.1 if o["kind"] == "Rock_C" else 1)
-    if not r_:
-        continue
-    cx, cy, R = ((-o["x"] / SIZE + .5) * n, (-o["z"] / SIZE + .5) * n, r_ / SIZE * n)
-    x0, x1, y0, y1 = (int(max(0, cx - R)), int(min(n, cx + R + 2)), int(max(0, cy - R)), int(min(n, cy + R + 2)))
-    gy_, gx_ = np.mgrid[y0:y1, x0:x1]
-    m = (1 - sstep(.25, 1, np.hypot(gx_ + .5 - cx, gy_ + .5 - cy) / R)) * k_
-    GROUND[y0:y1, x0:x1, :3] += (DARK - GROUND[y0:y1, x0:x1, :3]) * m[..., None]
-write_png(os.path.join(ART, "Ground.png"), np.clip(np.round(GROUND), 0, 255).astype(np.uint8)[::-1])
-ground_picture.image = bpy.data.images.load(os.path.join(ART, "Ground.png"))
-ground_picture.image.alpha_mode = "CHANNEL_PACKED"
-from collections import Counter
-print("PLACED", Counter(o["kind"] for o in out), "tufts", sum(map(len, tufts)))
+with tempfile.TemporaryDirectory() as tmp:
+    things = os.path.join(tmp, "things.json")
+    with open(things, "w") as f:
+        json.dump(out, f)
+    n = max(2, min(8, (os.cpu_count() or 4) - 4))
+    crew = [subprocess.Popen([bpy.app.binary_path, "-b", "-P", os.path.abspath(__file__), "--", "--paint", str(k), "--of", str(n), "--things", things], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT) for k in range(n)]
+    if any([p.wait() for p in crew]):
+        raise SystemExit("a painter failed")
+print("PAINTED", round(sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT) if f.endswith(".png")) / 1e6, 1), "MB")
 
 p = arg("--preview")
 if p:
-    for i, o in enumerate(final):
+    names = [o for o in final if o.name != "Puddle"]
+    for i, o in enumerate(names):
         o.location = ((i % 7) * 5.5 - 16, (i // 7) * 7, 0)
-    render_preview(p + "_props", [((2, -22, 9), (0, 3, 2.4), 32)], (1300, 700))
-    meshes = {o.name: o.data for o in final}
-    for o in list(bpy.data.objects):
-        bpy.data.objects.remove(o)
-    link_ = bpy.context.scene.collection.objects.link
-    for n, me in stash.items():
-        link_(bpy.data.objects.new(n, me))
-    for it in out:
-        o = bpy.data.objects.new("i", meshes[it["kind"]])
-        o.location = (-it["x"], -it["z"], it["y"])
-        o.rotation_euler[2] = -math.radians(it["yaw"])
-        o.scale = [it["scale"]] * 3
-        link_(o)
-    SP = PARK
-    sz = ground(*SP)
-    render_preview(p + "_land", [((SP[0] - tx * 14, SP[1] - ty * 14, sz + 4), (SP[0] + tx * 12, SP[1] + ty * 12, sz + 1), 26),
-                                 ((0, -300, 230), (0, -10, 0), 32)], (1100, 700))
+    render_preview(p + "_props", [((2, -24, 9), (0, 5, 2.4), 32)], (1300, 700))

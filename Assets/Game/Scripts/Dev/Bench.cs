@@ -49,7 +49,7 @@ namespace Yol
             Me.Body.SetOwnerView(false);
 
             var car = Car.transform;
-            var station = GameObject.Find("Station").transform;
+            Transform station = GameObject.Find("Station").transform, town = GameObject.Find("Town").transform, pasture = GameObject.Find("Pasture").transform;
             // three more friends, so the crowded view shows a full game
             for (int i = 0; i < 3; i++)
             {
@@ -65,6 +65,9 @@ namespace Yol
                 ("road", car.TransformPoint(new Vector3(-.45f, 2.05f, 1.15f)), car.TransformPoint(new Vector3(-.2f, 1.2f, 20))),
                 ("friends", car.TransformPoint(new Vector3(-5.4f, 1.9f, 4.2f)), car.TransformPoint(new Vector3(-1.4f, 1.0f, -.2f))),
                 ("station", station.TransformPoint(new Vector3(0, 2.2f, 13)), station.TransformPoint(new Vector3(0, 1.4f, 0))),
+                ("town", town.TransformPoint(new Vector3(11, 3.2f, 15)), town.TransformPoint(new Vector3(0, 2.6f, 0))),
+                // over the hills, with the most of the country in the picture
+                ("far", pasture.position + new Vector3(0, 26, 0), new Vector3(town.position.x, 0, town.position.z)),
             };
 
             var (distance, cascades, msaa) = (Urp.shadowDistance, Urp.shadowCascadeCount, Urp.msaaSampleCount);
@@ -95,6 +98,8 @@ namespace Yol
             {
                 shotCamera = () => (view.at, view.target);
                 yield return new WaitForSeconds(.4f);
+                yield return Until(() => !Land.Instance.DevBusy, 10, "the country around it is there");
+                yield return new WaitForSeconds(1.2f); // and its grass
                 yield return Shot("bench_" + view.name);
                 foreach (var (name, set) in settings)
                 {
@@ -113,6 +118,7 @@ namespace Yol
             if (!asBuilt) Plain();
             var memory = new[] { "Gfx Used Memory", "Texture Memory", "Mesh Memory" }.Select(c => (c, r: ProfilerRecorder.StartNew(ProfilerCategory.Memory, c))).ToArray();
             yield return new WaitForSeconds(.3f);
+            Log($"BENCH {Land.Instance.DevOut} pieces of the country are out");
             Log("BENCH memory " + string.Join(", ", memory.Select(m => $"{m.c} {m.r.LastValue / 1048576f:0.0} MB")));
             foreach (var m in memory) m.r.Dispose();
             shotCamera = null;
@@ -125,6 +131,7 @@ namespace Yol
             yield return Until(() => Me, 5, "hosting");
             yield return new WaitForSeconds(1);
             Transform me = Me.transform, body = Me.Body.transform;
+            bool shot = false;
             // along the open road
             yield return Go(RoadStart.at);
             Me.LookAt(Camera.main.transform.position + Quaternion.Euler(0, RoadStart.yaw, 0) * Vector3.forward * 5);
@@ -137,6 +144,7 @@ namespace Yol
                 Transform head = Find(body, "Head"), hips = Find(body, "Hips");
                 float viewLo = 9, viewHi = -9, upLo = 9, upHi = -9, headLo = 9, headHi = -9, slide = 0;
                 Vector3 last = Vector3.zero;
+                float strides = Me.Body.Strides;
                 Transform foot = Find(body, "Foot_L");
                 var slides = new List<float>();
                 for (float end = Time.time + 1.6f; Time.time < end;)
@@ -153,9 +161,12 @@ namespace Yol
                     next.Sprint = sprint;
                     yield return null;
                 }
+                int heard = Mathf.FloorToInt(Me.Body.Strides) - Mathf.FloorToInt(strides);
                 if (slides.Count > 0) { slides.Sort(); slide = slides[slides.Count / 2]; }
                 Check(headHi - headLo > .04f, $"{how}: the body waddles {(headHi - headLo) * 100:0.0} cm side to side");
-                Check(viewHi - viewLo < .006f && upHi - upLo < .012f, $"{how}: the own view only {(viewHi - viewLo) * 100:0.0} cm to the side and {(upHi - upLo) * 100:0.0} cm up and down");
+                float most = sprint ? .065f : .038f;
+                Check(viewHi - viewLo is > .015f and < .045f && upHi - upLo > .02f && upHi - upLo < most, $"{how}: the own view moves {(viewHi - viewLo) * 100:0.0} cm to the side and {(upHi - upLo) * 100:0.0} cm up and down");
+                Check(heard is >= 2 and <= 6, $"{how}: {heard} steps in 1.6 s");
                 Check(slide < .5f, $"{how}: a foot on the ground stays put (slides {slide:0.00} m/s)");
                 Me.Body.SetOwnerView(false);
                 for (int i = 0; i < 4; i++)
@@ -172,7 +183,31 @@ namespace Yol
             }
             next.Move = Vector2.zero;
             next.Sprint = false;
-            yield return new WaitForSeconds(.6f);
+            yield return new WaitForSeconds(.8f);
+            float still = Me.Steps.Offset.magnitude;
+            Check(still < .002f, $"standing still the view rests ({still * 1000:0.0} mm)");
+
+            // a tap and a held key
+            float[] tops = new float[2];
+            for (int i = 0; i < 2; i++)
+            {
+                float ground = me.position.y;
+                next.Jump = true;
+                next.JumpHold = true;
+                yield return null;
+                float dip = 0, began = Time.time;
+                while (Time.time < began + 1.7f)
+                {
+                    if (i == 0 && Time.time > began + .06f) next.JumpHold = false;
+                    tops[i] = Mathf.Max(tops[i], me.position.y - ground);
+                    dip = Mathf.Min(dip, Me.Steps.Offset.y);
+                    if (i == 1 && tops[1] > .95f && !shot) { shot = true; yield return Shot("w_jump"); }
+                    yield return null;
+                }
+                next.JumpHold = false;
+                Check(dip is < -.02f and > -.10f, $"the knees give way {-dip * 100:0.0} cm on landing");
+            }
+            Check(tops[0] is > .62f and < .76f && tops[1] > tops[0] + .2f && tops[1] < 1.25f, $"jumps {tops[0]:0.00} m on a tap, {tops[1]:0.00} m held");
             next.Look = new Vector2(0, 60);
             yield return new WaitForSeconds(.3f);
             Me.LookAt(me.position + me.forward * .3f);

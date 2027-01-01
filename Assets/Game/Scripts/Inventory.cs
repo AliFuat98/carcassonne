@@ -20,6 +20,10 @@ namespace Yol
         public Item Hands => Item.At(ItemWhere.Hands, NetworkObjectId);
         /// The jerrycan, while carrying it.
         public Item Can => Hands is { } h && h && h.Kind == ItemKind.Jerrycan ? h : null;
+        /// Whose pockets these are.
+        public Player Owner => player;
+        /// How much of the walking speed is left with what is in both hands.
+        public float CarrySpeed => Hands ? 1 - Hands.Info.Weight / 140 * Skills.By(player, Skill.StrongBack, Skills.WeightFelt) : 1;
         public int SlotCount => Bag ? MaxSlots : Pockets;
         public int Selected => Mathf.Min(selected.Value, SlotCount - 1);
         public Item Held => IsSpawned ? Hands ? Hands : Slot(Selected) : null;
@@ -54,6 +58,21 @@ namespace Yol
             return null;
         }
 
+        /// Lira in the pockets and the bag.
+        public int Money
+        {
+            get
+            {
+                float sum = 0;
+                for (int i = 0; i < SlotCount; i++)
+                    if (Slot(i) is { } it && it && it.Kind == ItemKind.Cash) sum += it.Amount;
+                return Mathf.RoundToInt(sum);
+            }
+        }
+
+        /// Money goes onto the money that is already there.
+        public bool HasRoom(ItemKind small) => FreeSlot() >= 0 || small == ItemKind.Cash && Find(small);
+
         // --- owner ---------------------------------------------------------------------------------------
 
         public void OwnerUpdate(InputFrame f, Player friend)
@@ -67,7 +86,7 @@ namespace Yol
             var it = Held;
             if (!it) return;
             var info = it.Info;
-            bool feed = friend && info.Edible && friend.Needs.Wants(info), give = friend && !info.Edible && (it == Hands ? !friend.Inventory.Hands && friend.CanCarry(it.Kind) : friend.Inventory.FreeSlot() >= 0);
+            bool feed = friend && info.Edible && friend.Needs.Wants(info), give = friend && !info.Edible && (it == Hands ? !friend.Inventory.Hands && friend.CanCarry(it.Kind) : friend.Inventory.HasRoom(it.Kind));
             if (info.Edible && it.Amount <= 0) UseText = null;
             else if (feed) UseText = info.Water > info.Food ? "arkadaşına içir" : "arkadaşına yedir";
             else if (give) UseText = "arkadaşına ver";
@@ -95,8 +114,44 @@ namespace Yol
                 case ItemWhere.UnderCar when it.Car && it.Car.Damage.Mounted(it.Place.Index): break;
                 default: return;
             }
-            ServerGive(it);
+            if (!it.ForSale) { ServerGive(it); return; }
+            // Asked first: taking one makes the next dearer.
+            int price = Trade.Instance.PriceOf(it, player);
+            if (Trade.Instance.CanBuy(it, this) && ServerGive(it)) Trade.Instance.ServerBought(it, price, this);
         }
+
+        /// Takes this much out of the pockets, or all there is. Returns how much it was.
+        public int ServerPay(int lira)
+        {
+            int left = lira;
+            for (int i = 0; i < SlotCount && left > 0; i++)
+            {
+                var it = Slot(i);
+                if (!it || it.Kind != ItemKind.Cash) continue;
+                int part = Mathf.Min(left, Mathf.RoundToInt(it.Amount));
+                left -= part;
+                it.ServerSetAmount(it.Amount - part);
+                if (it.Amount < .5f) ServerRemove(it);
+            }
+            return lira - left;
+        }
+
+        /// Puts money into the hand. With nowhere to keep it, it stays on the table.
+        public void ServerEarn(int lira, Vector3 table)
+        {
+            if (lira <= 0) return;
+            if (!HasRoom(ItemKind.Cash) && Physics.Raycast(table + Vector3.up * .6f, Vector3.down, out var top, 3, 1, QueryTriggerInteraction.Ignore)) table = top.point;
+            var it = Item.ServerSpawn(Station.Instance.ItemPrefab, ItemKind.Cash, table, transform.rotation, null, lira);
+            if (ServerGive(it)) return;
+            FullRpc();
+        }
+
+        [Rpc(SendTo.Owner)]
+        void FullRpc() => Hud.Notify("Ceplerin dolu, paran tezgâhta duruyor.");
+
+        /// Shows its owner what they just got.
+        [Rpc(SendTo.Owner)]
+        void ShowRpc(byte slot) => selected.Value = slot;
 
         bool ServerGive(Item it)
         {
@@ -111,8 +166,18 @@ namespace Yol
                     it.ServerPut(ItemWhere.Hands, NetworkObjectId);
                     return true;
             }
+            for (int k = 0; it.Kind == ItemKind.Cash && k < SlotCount; k++)
+            {
+                var more = Slot(k);
+                if (!more || more == it || more.Kind != ItemKind.Cash) continue;
+                more.ServerSetAmount(more.Amount + it.Amount);
+                ServerRemove(it);
+                ShowRpc((byte)k);
+                return true;
+            }
             int i = FreeSlot();
             if (i < 0) return false;
+            if (it.Kind == ItemKind.Cash) ShowRpc((byte)i);
             if (i < Pockets) it.ServerPut(ItemWhere.Slot, NetworkObjectId, i);
             else it.ServerPut(ItemWhere.InBag, Bag.NetworkObjectId, i - Pockets);
             return true;
@@ -232,11 +297,15 @@ namespace Yol
             switch (kind)
             {
                 case InteractKind.Pump:
-                    if (can) can.ServerSetAmount(can.Info.Full);
+                    if (!can) break;
+                    Trade.Instance.ServerSpend(Trade.Instance.FuelCost(can.Info.Full - can.Amount), this, spot.transform.position);
+                    can.ServerSetAmount(can.Info.Full);
                     break;
                 case InteractKind.FuelCap:
                     if (!can || spot.Car.Velocity.magnitude > 1) break;
-                    can.ServerSetAmount(can.Amount - spot.Car.ServerRefuel(can.Amount));
+                    float poured = spot.Car.ServerRefuel(can.Amount);
+                    can.ServerSetAmount(can.Amount - poured);
+                    player.Skills.ServerGain(Branch.Fixer, poured * Skills.PerLitre);
                     break;
                 case InteractKind.Trunk:
                     if (!Held || !spot.Car.TrunkOpen && Held.Kind != ItemKind.Wheel) break;
@@ -249,9 +318,9 @@ namespace Yol
                 case InteractKind.Hood:
                     var tools = Find(ItemKind.Tools);
                     if (!tools || !spot.Car.Damage.NeedsTools) break;
+                    player.Skills.ServerGain(Branch.Fixer, Skills.PerRepair + Skills.PerWreck * (1 - spot.Car.Damage.Engine));
                     spot.Car.Damage.ServerRepair();
-                    tools.ServerSetAmount(tools.Amount - 1);
-                    if (tools.Amount <= 0) ServerRemove(tools);
+                    ServerWearKit(tools);
                     break;
                 case InteractKind.Tap:
                     var bottle = Held;
@@ -272,11 +341,26 @@ namespace Yol
             }
         }
 
+        void ServerWearKit(Item tools)
+        {
+            tools.ServerSetAmount(tools.Amount - Skills.By(player, Skill.ThriftyKit, Skills.KitUse));
+            if (tools.Amount <= .01f) ServerRemove(tools);
+        }
+
+        /// This flat tyre can be patched where it is. Whoever takes the jack into the hand wants to change it.
+        public bool CanPatch(Car car, int wheel) => player.Skills.Has(Skill.Patch) && car.JackedWheel < 0 && car.Damage.Flat(wheel) && !Hands && Find(ItemKind.Tools) && !(Held && Held.Kind == ItemKind.Jack);
+
         /// The next step of changing a wheel: jack under the car, old wheel off, new wheel on.
         void ServerWheelJob(Car car, int i)
         {
             if (car.Velocity.magnitude > .5f) return;
-            if (!car.Jack)
+            if (CanPatch(car, i))
+            {
+                car.Damage.ServerFitWheel(i, Skills.PatchTo);
+                player.Skills.ServerGain(Branch.Fixer, Skills.PerPatch);
+                ServerWearKit(Find(ItemKind.Tools));
+            }
+            else if (!car.Jack)
             {
                 var jack = Find(ItemKind.Jack);
                 if (jack && !Hands) jack.ServerPut(ItemWhere.UnderCar, car.NetworkObjectId, i);
@@ -286,6 +370,7 @@ namespace Yol
             {
                 if (Hands) return;
                 var off = Item.ServerSpawn(Station.Instance.ItemPrefab, ItemKind.Wheel, car.WheelMeshes[i].position, car.transform.rotation);
+                if (car.Damage.Tyre(i) < .35f) player.Skills.ServerGain(Branch.Fixer, Skills.PerWheel);
                 off.ServerSetAmount(car.Damage.ServerTakeWheel(i) * off.Info.Full);
                 off.ServerPut(ItemWhere.Hands, NetworkObjectId);
             }

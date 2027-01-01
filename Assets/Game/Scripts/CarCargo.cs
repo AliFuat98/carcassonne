@@ -28,7 +28,7 @@ namespace Yol
         class State
         {
             public Vector2 At, Speed, Lean;
-            public float Y, Rise, Strap, NextHit;
+            public float Y, Rise, Strap, NextHit, Loosens = 1;
             public byte Turn, Fallen;
             public Vector3 Slow;
             public bool Known;
@@ -142,6 +142,26 @@ namespace Yol
             return false;
         }
 
+        /// Outside of the bed, beside or behind it; not at the cab. gap: from there to its edge, in the truck's space.
+        public static bool Beside(Vector3 local, out Vector2 gap)
+        {
+            gap = new Vector2(Mathf.Clamp(local.x, -Side, Side) - local.x, Mathf.Clamp(local.z, Back, Front) - local.z);
+            return local.z < Front && gap.sqrMagnitude > .0001f;
+        }
+
+        /// Where somebody who climbs up here can stand. False when goods are in the way.
+        public bool Foothold(Vector2 from, out Vector2 spot)
+        {
+            const float room = BedRider.Radius + .06f;
+            spot = from;
+            for (int i = 0; i < 6; i++)
+            {
+                spot = KeepOut(spot, BedRider.Radius);
+                spot = new Vector2(Mathf.Clamp(spot.x, -Side + room, Side - room), Mathf.Clamp(spot.y, Back + room, Front - room));
+            }
+            return (KeepOut(spot, BedRider.Radius) - spot).sqrMagnitude < .0004f && (spot - from).magnitude < 1.6f;
+        }
+
         /// Pushes a round body of someone walking in the bed out of the goods.
         public Vector2 KeepOut(Vector2 p, float radius)
         {
@@ -169,10 +189,17 @@ namespace Yol
             SoundRpc(0, .35f, new Vector3(at.x, Floor, at.y));
         }
 
-        public bool ServerStrap(Item it)
+        /// Out of a save, just as it stood.
+        public void ServerRestore(Item it, BedPose p)
+        {
+            var s = states[it] = new State { At = p.At, Lean = p.Lean, Turn = p.Turn, Fallen = p.Fallen, Strap = p.Strap / 100f };
+            it.ServerPutInBed(car, Pose(s));
+        }
+
+        public bool ServerStrap(Item it, Player who = null)
         {
             if (!Has(it) || !states.TryGetValue(it, out var s) || s.Fallen != 0 || s.Strap <= 0 && FreeStraps <= 0) return false;
-            s.Strap = 1;
+            (s.Strap, s.Loosens) = (1, Skills.By(who, Skill.KnotMaster, Skills.StrapWear));
             it.ServerSetBed(Pose(s));
             SoundRpc(2, 1, new Vector3(s.At.x, Floor + it.Info.Size.y, s.At.y));
             return true;
@@ -206,7 +233,7 @@ namespace Yol
             // The first look, or the truck was put somewhere else.
             if (!known || (v - slow).sqrMagnitude > 900) (slow, known) = (v, true);
             slow = Vector3.Lerp(slow, v, 1 - Mathf.Exp(-Evening * dt));
-            Vector3 pull = Quaternion.Inverse(c.rotation) * (Vector3.down * Gravity - (v - slow) * Evening);
+            Vector3 pull = Quaternion.Inverse(c.rotation) * (Vector3.down * Gravity - (v - slow) * (Evening * Skills.By(car.Driver, Skill.GentleRide, Skills.Shaking)));
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             pull += DevPull;
 #endif
@@ -266,7 +293,7 @@ namespace Yol
                 if (s.Strap > 0)
                 {
                     hold = 1 + (StrapHold - 1) * Mathf.InverseLerp(0, .4f, s.Strap);
-                    s.Strap -= Mathf.Max(0, side.magnitude - 2.5f) * StrapWear * dt + Mathf.Max(0, Mathf.Abs(f.y + Gravity) - 6) * StrapWear * .5f * dt;
+                    s.Strap -= (Mathf.Max(0, side.magnitude - 2.5f) + Mathf.Max(0, Mathf.Abs(f.y + Gravity) - 6) * .5f) * StrapWear * s.Loosens * dt;
                     if (s.Strap <= 0)
                     {
                         s.Strap = 0;
@@ -372,7 +399,7 @@ namespace Yol
         {
             if (speed < .35f || Time.time < s.NextHit) return;
             s.NextHit = Time.time + .2f;
-            float loss = Mathf.Max(0, speed - it.Info.Safe) * it.Info.Fragile * share;
+            float loss = Mathf.Max(0, speed - it.Info.Safe) * it.Info.Fragile * share * Skills.By(car.Driver, Skill.SteadyHands, Skills.HitLoss);
             it.ServerHurt(loss);
             SoundRpc((byte)(it.Kind == ItemKind.Eggs && loss > .03f ? 1 : 0), Mathf.InverseLerp(.2f, 3, speed), new Vector3(s.At.x, Floor, s.At.y));
         }
@@ -414,7 +441,7 @@ namespace Yol
         /// Playtest hook, server only: goods straight onto the bed.
         public Item DevLoad(ItemKind kind, Vector2 at, int turn = 0, byte origin = 0)
         {
-            var it = Item.ServerSpawn(Station.Instance.ItemPrefab, kind, transform.position, Quaternion.identity, origin);
+            var it = Item.ServerSpawn(Station.Instance.ItemPrefab, kind, transform.position, Quaternion.identity, new Deed { Seller = Deed.Nobody, Origin = origin });
             ServerPlace(it, at, turn);
             return it;
         }
