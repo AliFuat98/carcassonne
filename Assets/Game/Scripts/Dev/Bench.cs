@@ -49,7 +49,6 @@ namespace Yol
             Me.Body.SetOwnerView(false);
 
             var car = Car.transform;
-            Transform station = GameObject.Find("Station").transform, town = GameObject.Find("Town").transform, pasture = GameObject.Find("Pasture").transform;
             // three more friends, so the crowded view shows a full game
             for (int i = 0; i < 3; i++)
             {
@@ -58,16 +57,17 @@ namespace Yol
                 friend.GetComponent<PlayerBody>().enabled = false;
             }
             yield return new WaitForSeconds(2);
-            Vector3 middle = new Vector3(0, car.position.y, 0);
-            var views = new (string name, Vector3 at, Vector3 target)[]
+            Vector3 In(PlaceKind kind, float x, float y, float z) => Built(kind).transform.TransformPoint(new Vector3(x, y, z));
+            // where one has to be for it, then eyes and target
+            var views = new (string name, PlaceKind where, Func<Vector3> at, Func<Vector3> target)[]
             {
-                ("valley", car.position + Vector3.up * 9 + (car.position - middle).normalized * 12, middle),
-                ("road", car.TransformPoint(new Vector3(-.45f, 2.05f, 1.15f)), car.TransformPoint(new Vector3(-.2f, 1.2f, 20))),
-                ("friends", car.TransformPoint(new Vector3(-5.4f, 1.9f, 4.2f)), car.TransformPoint(new Vector3(-1.4f, 1.0f, -.2f))),
-                ("station", station.TransformPoint(new Vector3(0, 2.2f, 13)), station.TransformPoint(new Vector3(0, 1.4f, 0))),
-                ("town", town.TransformPoint(new Vector3(11, 3.2f, 15)), town.TransformPoint(new Vector3(0, 2.6f, 0))),
+                ("valley", PlaceKind.Village, () => car.TransformPoint(new Vector3(0, 9, -14)), () => car.TransformPoint(new Vector3(0, 2, 60))),
+                ("road", PlaceKind.Village, () => car.TransformPoint(new Vector3(-.45f, 2.05f, 1.15f)), () => car.TransformPoint(new Vector3(-.2f, 1.2f, 20))),
+                ("friends", PlaceKind.Village, () => car.TransformPoint(new Vector3(-5.4f, 1.9f, 4.2f)), () => car.TransformPoint(new Vector3(-1.4f, 1.0f, -.2f))),
+                ("station", PlaceKind.Station, () => In(PlaceKind.Station, 0, 2.2f, 13), () => In(PlaceKind.Station, 0, 1.4f, 0)),
+                ("town", PlaceKind.Town, () => In(PlaceKind.Town, 11, 3.2f, 15), () => In(PlaceKind.Town, 0, 2.6f, 0)),
                 // over the hills, with the most of the country in the picture
-                ("far", pasture.position + new Vector3(0, 26, 0), new Vector3(town.position.x, 0, town.position.z)),
+                ("far", PlaceKind.Pasture, () => In(PlaceKind.Pasture, 0, 26, 0), () => In(PlaceKind.Pasture, 40, 0, 300)),
             };
 
             var (distance, cascades, msaa) = (Urp.shadowDistance, Urp.shadowCascadeCount, Urp.msaaSampleCount);
@@ -96,9 +96,11 @@ namespace Yol
             bool asBuilt = settings.Count == 1; // leaves the renderer exactly as built
             foreach (var view in views)
             {
-                shotCamera = () => (view.at, view.target);
+                shotCamera = null;
+                yield return Visit(view.where);
+                shotCamera = () => (view.at(), view.target());
                 yield return new WaitForSeconds(.4f);
-                yield return Until(() => !Land.Instance.DevBusy, 10, "the country around it is there");
+                yield return Until(() => !Land.Instance.DevBusy, 20, "the country around it is there");
                 yield return new WaitForSeconds(1.2f); // and its grass
                 yield return Shot("bench_" + view.name);
                 foreach (var (name, set) in settings)

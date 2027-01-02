@@ -439,7 +439,7 @@ namespace Yol
         public static Vector3 DevPull;
 
         /// Playtest hook, server only: goods straight onto the bed.
-        public Item DevLoad(ItemKind kind, Vector2 at, int turn = 0, byte origin = 0)
+        public Item DevLoad(ItemKind kind, Vector2 at, int turn = 0, ushort origin = 0)
         {
             var it = Item.ServerSpawn(Station.Instance.ItemPrefab, kind, transform.position, Quaternion.identity, new Deed { Seller = Deed.Nobody, Origin = origin });
             ServerPlace(it, at, turn);

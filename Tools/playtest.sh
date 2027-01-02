@@ -1,10 +1,12 @@
 #!/bin/bash
 # Playtest on this machine (needs a test build: Tools/unity.sh BuildTest).
-# Usage: Tools/playtest.sh <output folder> [coop|solo|bench|sweep|walk|views|land|drive|road|car|feel|bed|hands|goods|trade|rescue|spawn|steam|steamroom]
+# Usage: Tools/playtest.sh <output folder> [coop|solo|bench|sweep|walk|views|land|flight|drive|road|car|feel|bed|hands|goods|trade|rescue|spawn|steam|steamroom]
 #   bench: cost of a frame from fixed views, with pictures. sweep: the same for single graphics settings. Run them alone.
 #   walk: pictures of the waddle, and how little of it the walker's own view feels.
 #   views: getting in and out of the cab picture by picture, and the skill map. Under a minute.
-#   land: the places on the map, the pieces that come and go, and the track into the hills from both sides.
+#   land: one place of each kind, the world's middle moving along, the track into the hills from both sides, and two
+#     players kilometres apart. flight: 12 km at 150 km/h, is the ground there in time? Run it alone.
+#   Playtests use one country they know (Seed in TestRoute.cs); SEED=7 before the command takes another.
 #   drive: gears, grip, slides, sound and dust; HANDLING lines are measurements to tune by.
 #   road: bumps, puddles, camera movement, and a crash with a passenger.
 #   car: the view from the seats, steady prompts, trunk, flat tyre, wheel change, engine repair.
@@ -22,7 +24,7 @@ ARGS=-nosteam
 [ $MODE = steamroom ] && ARGS=
 mkdir -p "$1"; OUT=$(cd "$1" && pwd -W)
 run() { # role log width height
-  timeout 150 Builds/Test/Test.exe -screen-fullscreen 0 -screen-width $3 -screen-height $4 -autotest $1 $ARGS -out "$OUT" -logFile "$OUT/$2.log" >/dev/null 2>&1 &
+  timeout 280 Builds/Test/Test.exe -screen-fullscreen 0 -screen-width $3 -screen-height $4 -autotest $1 $ARGS ${SEED:+-seed $SEED} -out "$OUT" -logFile "$OUT/$2.log" >/dev/null 2>&1 &
 }
 if [ $MODE = solo ]; then
   run solo solo 1920 1080; LOGS="$OUT/solo.log"
@@ -37,11 +39,14 @@ elif [ $MODE = views ]; then
     ARGS="-nosteam -port $P"; P=$((P + 1)); run $r $r 1920 1080; LOGS="$LOGS $OUT/$r.log"
   done
 elif [ $MODE = land ]; then
-  # four parts side by side, a bit more than a minute
+  # seven windows side by side, about three minutes
   LOGS=; P=7890
-  for r in landviews landflight landhill landdown; do
+  for r in landviews landshift landhill landdown landsave landhost; do
     ARGS="-nosteam -port $P"; P=$((P + 1)); run $r $r 1280 720; LOGS="$LOGS $OUT/$r.log"
   done
+  ARGS="-nosteam -port $((P - 1))"; run landjoin landjoin 1280 720; LOGS="$LOGS $OUT/landjoin.log"
+elif [ $MODE = flight ]; then
+  ARGS="-nosteam -port 7897"; run landflight landflight 1920 1080; LOGS="$OUT/landflight.log"
 elif [ $MODE = drive ]; then
   # five parts side by side, about a minute
   LOGS=; P=7803

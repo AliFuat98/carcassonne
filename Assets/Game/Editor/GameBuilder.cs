@@ -22,13 +22,13 @@ namespace Yol.EditorTools
         const string Root = "Assets/Game/", ScenePath = Root + "Scenes/Drive.unity";
         const int LayerPlayer = 6, LayerCar = 7, LayerInteract = 8, LayerItem = 9;
 
-        /// The models of the settlements, in the order of Trade.Places.
-        static readonly string[] Settlements = { "Village", "Station", "Town", "Farm", "Pasture" };
-
-        [Serializable] class Spawn { public float x, y, z, yaw; }
-        [Serializable] class World { public float size; public int pieces, rough; public string[] kinds; public Spawn spawn; public Spawn[] places; public RoadPath.Road[] roads; public RoadPath.Yard[] yards; public Vector4[] puddles; }
+        /// The models of the settlements.
+        static readonly string[] Settlements = Enum.GetNames(typeof(PlaceKind));
 
         static readonly Dictionary<string, Material> mats = new();
+
+        /// The fog far away and the foot of the sky: the same, so the end of the ground is not seen.
+        static Color Haze => Color.Lerp(Palette.Tone(Palette.Sand, 2), Palette.Tone(Palette.Sage, 2), .4f);
 
         [MenuItem("Yola Çık/Sahneyi ve prefabları yeniden oluştur")]
         public static void BuildAll()
@@ -42,7 +42,9 @@ namespace Yol.EditorTools
             var car = CarPrefab();
             var player = PlayerPrefab();
             var item = ItemPrefab();
-            Scene(props, car, player, item);
+            var places = Settlements.Select(n => SettlementPrefab(n, Signpost())).ToArray();
+            Sweep();
+            Scene(props, places, car, player, item);
             AssetDatabase.SaveAssets();
             Debug.Log("BUILDER done");
         }
@@ -60,18 +62,7 @@ namespace Yol.EditorTools
 
         public static void BuildTest() => Build("Builds/Test/Test.exe", BuildOptions.Development);
 
-        /// The ground is made while playing. This shows all of it in the scene view, and is never saved.
-        [MenuItem("Yola Çık/Haritayı sahnede göster ya da gizle")]
-        public static void ShowMap()
-        {
-            var land = UnityEngine.Object.FindFirstObjectByType<Land>();
-            if (!land || Application.isPlaying) return;
-            if (land.Opened) { land.Close(); return; }
-            land.Open();
-            land.Hold(Vector3.zero, land.Size);
-            foreach (Transform t in land.GetComponentsInChildren<Transform>(true))
-                if (t.name.StartsWith("Ground") || t.name.StartsWith("Far")) t.gameObject.hideFlags = HideFlags.DontSave;
-        }
+        public static void Survey() => CountrySurvey.Run();
 
         /// Batch entry point: everything in one Editor launch.
         public static void Ci()
@@ -325,7 +316,7 @@ namespace Yol.EditorTools
             var sky = Mat("Sky", "Yol/Palette Sky");
             sky.SetColor("_Top", Color.Lerp(Palette.Sage, Palette.Teal, .22f));
             sky.SetColor("_Middle", Palette.Tone(Palette.Sage, 2));
-            sky.SetColor("_Horizon", Palette.Tone(Palette.Sand, 2));
+            sky.SetColor("_Horizon", Haze);
             sky.SetColor("_Cloud", Palette.Tone(Palette.Cream, 3));
             sky.SetColor("_CloudShade", Palette.Tone(Palette.Stone, 1));
             sky.SetColor("_Sun", Palette.Tone(Palette.Cream, 4));
@@ -453,17 +444,27 @@ namespace Yol.EditorTools
         static GameObject Save(GameObject g, string name)
         {
             var p = PrefabUtility.SaveAsPrefabAsset(g, Root + "Prefabs/" + name + ".prefab", out bool ok);
+            saved.Add(Root + "Prefabs/" + name + ".prefab");
             UnityEngine.Object.DestroyImmediate(g);
             if (!ok) throw new Exception("Prefab " + name);
             return p;
         }
+
+        /// Prefabs of things that no longer exist would stay forever.
+        static void Sweep()
+        {
+            foreach (string guid in AssetDatabase.FindAssets("t:Prefab", new[] { Root + "Prefabs" }))
+                if (!saved.Contains(AssetDatabase.GUIDToAssetPath(guid))) AssetDatabase.DeleteAsset(AssetDatabase.GUIDToAssetPath(guid));
+        }
+
+        static readonly HashSet<string> saved = new();
 
         static Dictionary<string, GameObject> Props()
         {
             var result = new Dictionary<string, GameObject>();
             foreach (Transform c in Model("Props").transform.Cast<Transform>().Concat(Model("Houses").transform.Cast<Transform>()))
             {
-                if (c.name.EndsWith("Detail")) continue;
+                if (c.name.EndsWith("Detail") || c.name == "Post" || c.name.StartsWith("Arm_")) continue; // see Signpost
                 if (Quaternion.Angle(c.localRotation, Quaternion.identity) > .1f || Mathf.Abs(c.localScale.x - 1) > .001f)
                     throw new Exception($"{c.name} is not baked: {c.localEulerAngles} {c.localScale}");
                 var mesh = c.GetComponent<MeshFilter>().sharedMesh;
@@ -482,18 +483,18 @@ namespace Yol.EditorTools
                     r.sharedMaterials = from.GetComponent<MeshRenderer>().sharedMaterials;
                     Land.Hide(fine, FineDetail, r);
                 }
-                else if (c.name.StartsWith("Pine") || c.name.StartsWith("Broad") || c.name.StartsWith("Poplar") || c.name == "Sign" || c.name.StartsWith("Fingers"))
+                else if (c.name.StartsWith("Pine") || c.name.StartsWith("Broad") || c.name.StartsWith("Poplar") || c.name == "Sign")
                 {
                     var k = g.AddComponent<CapsuleCollider>();
-                    k.radius = c.name == "Sign" || c.name.StartsWith("Fingers") ? .09f : .24f;
+                    k.radius = c.name == "Sign" ? .09f : .24f;
                     k.height = 3;
                     k.center = Vector3.up * 1.2f;
                 }
-                else if (c.name.StartsWith("Rock") || c.name == "Ramp")
+                else if (c.name.StartsWith("Rock"))
                 {
                     var k = g.AddComponent<MeshCollider>();
                     k.sharedMesh = mesh;
-                    k.convex = c.name != "Ramp";
+                    k.convex = true;
                 }
                 else if (c.name == "Fence")
                 {
@@ -673,6 +674,7 @@ namespace Yol.EditorTools
 
             var cargo = root.AddComponent<CarCargo>();
             (cargo.Thud, cargo.Crack, cargo.Ratchet) = (Clip("Thud"), Clip("Crack"), Clip("Ratchet"));
+            root.AddComponent<Places>(); // before those that count with its numbers
             root.AddComponent<Trade>().Cash = Clip("Cash");
             root.AddComponent<Freight>();
             return Save(root, "Car");
@@ -783,18 +785,6 @@ namespace Yol.EditorTools
             it.Car = car;
         }
 
-        static void Network(GameObject g)
-        {
-            var no = g.AddComponent<NetworkObject>();
-            no.AutoObjectParentSync = false;
-            var nt = g.AddComponent<NetworkTransform>();
-            nt.AuthorityMode = NetworkTransform.AuthorityModes.Owner;
-            nt.SyncScaleX = nt.SyncScaleY = nt.SyncScaleZ = false;
-            nt.PositionThreshold = .003f;
-            nt.RotAngleThreshold = .05f;
-            nt.Interpolate = true;
-        }
-
         static GameObject PlayerPrefab()
         {
             var root = new GameObject("Player") { layer = LayerPlayer };
@@ -810,7 +800,8 @@ namespace Yol.EditorTools
             cap.height = 1.64f;
             cap.center = Vector3.up * .86f;
             cap.isTrigger = true;
-            Network(root);
+            root.AddComponent<NetworkObject>().AutoObjectParentSync = false;
+            root.AddComponent<PlayerSync>();
             var p = root.AddComponent<Player>();
             (p.GhostFree, p.GhostTaken, p.FrameFree, p.FrameTaken) = (mats["GhostFree"], mats["GhostTaken"], mats["FrameFree"], mats["FrameTaken"]);
             p.FrameMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
@@ -934,65 +925,37 @@ namespace Yol.EditorTools
         /// Metres from which roof tiles, stones and window frames are drawn.
         const float FineDetail = 140;
 
-        /// All settlements, each on its own lot. One shopkeeper looks after them.
-        static Station BuildSettlements(Spawn[] places, GameObject itemPrefab)
+        /// A place's model with everything its anchors stand for. Which place it is, it learns when it is put up.
+        static Settlement SettlementPrefab(string place, Signpost post)
         {
-            var roots = places.Select((at, i) =>
-            {
-                var root = new GameObject(Settlements[i]).transform;
-                root.SetPositionAndRotation(new Vector3(at.x, at.y, at.z), Quaternion.Euler(0, at.yaw, 0));
-                return root;
-            }).ToArray();
-            var station = roots[1].gameObject.AddComponent<Station>();
-            station.ItemPrefab = itemPrefab.GetComponent<Item>();
-            var stock = new List<Station.Goods>();
-            station.Depots = new Interactable[Trade.Places.Length];
-            station.Jobs = new Interactable[Trade.Places.Length * Freight.PerPlace];
-            station.LoadSpots = new Transform[Trade.Places.Length * Freight.SpotsPerPlace];
-            for (int i = 0; i < roots.Length; i++) Furnish(station, stock, i, roots[i]);
-            station.Stock = stock.ToArray();
-            if (station.Depots.Concat(station.Jobs).Any(d => !d) || station.LoadSpots.Any(l => !l)) throw new Exception("A settlement lacks its depot, notices or loading place");
-            return station;
-        }
-
-        /// Puts up a place's model with everything its anchors stand for.
-        static void Furnish(Station station, List<Station.Goods> stock, int index, Transform root)
-        {
-            byte own = (byte)index;
-            string place = Settlements[index];
-            var board = new GameObject("Board").AddComponent<Board>();
-            (board.Place, board.Papers, board.Slips) = (own, new GameObject[Freight.PerPlace], new TextMesh[Freight.PerPlace]);
+            var root = new GameObject(place).transform;
+            var settlement = root.gameObject.AddComponent<Settlement>();
+            var stock = new List<Settlement.Goods>();
+            (settlement.Jobs, settlement.Loads, settlement.Post) = (new Interactable[Freight.PerPlace], new Transform[Freight.SpotsPerPlace], post);
+            var board = settlement.Board = new GameObject("Board").AddComponent<Board>();
+            (board.Place, board.Papers, board.Slips) = (-1, new GameObject[Freight.PerPlace], new TextMesh[Freight.PerPlace]);
             board.transform.SetParent(root, false);
             foreach (Transform c in Model(place).transform)
             {
                 if (c.TryGetComponent(out MeshFilter filter))
                 {
-                    var g = new GameObject(c.name) { isStatic = true };
+                    var g = new GameObject(c.name);
                     g.transform.SetParent(root, false);
                     g.AddComponent<MeshFilter>().sharedMesh = filter.sharedMesh;
                     g.AddComponent<MeshRenderer>().sharedMaterials = c.GetComponent<MeshRenderer>().sharedMaterials;
                     if (c.name == place) g.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
                     if (c.name == place + "Detail") Land.Hide(g, FineDetail, g.GetComponent<MeshRenderer>());
-                    if (c.name.StartsWith("Slip")) (g.isStatic, g.transform.localPosition, g.GetComponent<MeshRenderer>().shadowCastingMode, board.Papers[c.name[^1] - '0']) = (false, c.localPosition, ShadowCastingMode.Off, g);
+                    if (c.name.StartsWith("Slip")) (g.transform.localPosition, g.GetComponent<MeshRenderer>().shadowCastingMode, board.Papers[c.name[^1] - '0']) = (c.localPosition, ShadowCastingMode.Off, g);
                     continue;
                 }
+                var part = c.name.Split('_');
+                if (part[0] == "Rest") continue;
                 var a = new GameObject(c.name).transform;
                 a.SetParent(root, false);
                 a.localPosition = c.localPosition;
-                var part = c.name.Split('_');
-                if (part[0] == "Goods")
-                {
-                    var kind = Enum.Parse<ItemKind>(part[1]);
-                    stock.Add(new Station.Goods { Kind = kind, At = a, Depot = own });
-                }
-                else if (part[0] == "Depot")
-                {
-                    var spot = Spot(a, InteractKind.Depot, Vector3.zero, .75f);
-                    spot.Index = own;
-                    station.Depots[own] = spot;
-                }
-                else if (part[0] == "Rest") station.Rest = a;
-                else if (part[0] == "Load") station.LoadSpots[own * Freight.SpotsPerPlace + int.Parse(part[2])] = a;
+                if (part[0] == "Goods") stock.Add(new Settlement.Goods { Kind = Enum.Parse<ItemKind>(part[1]), At = a });
+                else if (part[0] == "Depot") settlement.Depot = Spot(a, InteractKind.Depot, Vector3.zero, .75f);
+                else if (part[0] == "Load") settlement.Loads[int.Parse(part[2])] = a;
                 else if (part[0] == "Board")
                 {
                     board.transform.localPosition = c.localPosition;
@@ -1001,13 +964,51 @@ namespace Yol.EditorTools
                 else if (part[0] == "Job")
                 {
                     int n = int.Parse(part[2]);
-                    var notice = Box<Interactable>(a, "JobTrigger", LayerInteract, Vector3.zero, new Vector3(.52f, .48f, .12f), true);
-                    (notice.Kind, notice.Index) = (InteractKind.Job, own * Freight.PerPlace + n);
-                    station.Jobs[notice.Index] = notice;
+                    settlement.Jobs[n] = Box<Interactable>(a, "JobTrigger", LayerInteract, Vector3.zero, new Vector3(.52f, .48f, .12f), true);
+                    settlement.Jobs[n].Kind = InteractKind.Job;
                     board.Slips[n] = Letters(a, Vector3.up * .05f, TextAnchor.MiddleCenter, .062f, Palette.Tone(Palette.Ink, -1));
                 }
                 else Spot(a, Enum.Parse<InteractKind>(part[0]), Vector3.zero, part[0] == "Tap" ? .38f : .45f);
             }
+            settlement.Stock = stock.ToArray();
+            if (!settlement.Depot || settlement.Jobs.Any(j => !j) || settlement.Loads.Any(l => !l)) throw new Exception(place + " lacks its depot, notices or loading place");
+            return Save(root.gameObject, place).GetComponent<Settlement>();
+        }
+
+        /// A post with three empty boards.
+        static Signpost Signpost()
+        {
+            var root = new GameObject("Signpost");
+            MeshRenderer Part(string name, Transform under)
+            {
+                var from = Find(Model("Props"), name);
+                var g = new GameObject(name);
+                g.transform.SetParent(under, false);
+                g.AddComponent<MeshFilter>().sharedMesh = from.GetComponent<MeshFilter>().sharedMesh;
+                var shown = g.AddComponent<MeshRenderer>();
+                shown.sharedMaterials = from.GetComponent<MeshRenderer>().sharedMaterials;
+                return shown;
+            }
+            var post = root.AddComponent<Signpost>();
+            Part("Post", root.transform);
+            var k = root.AddComponent<CapsuleCollider>();
+            (k.radius, k.height, k.center) = (.09f, 3, Vector3.up * 1.2f);
+            (post.Arms, post.Names) = (new Transform[3], new TextMesh[6]);
+            for (int i = 0; i < 3; i++)
+            {
+                post.Arms[i] = Part("Arm_" + i, root.transform).transform;
+                post.Arms[i].localPosition = Vector3.up * (2.46f - .34f * i);
+                for (int side = 0; side < 2; side++)
+                {
+                    var t = post.Names[i * 2 + side] = Letters(post.Arms[i], Vector3.zero, TextAnchor.MiddleCenter, .19f, Palette.Tone(Palette.Ink, -1));
+                    t.transform.localPosition = new Vector3(-.82f, 0, side == 0 ? .026f : -.026f);
+                    t.transform.localRotation = Quaternion.Euler(0, side == 0 ? 180 : 0, 0);
+                }
+            }
+            post.Font = AssetDatabase.LoadAssetAtPath<Font>(Root + "UI/VarelaRound-Regular.ttf");
+            post.Letters = mats["Letters"];
+            root.transform.localScale = Vector3.one * 1.35f; // to be read from the cab
+            return Save(root, "Signpost").GetComponent<Signpost>();
         }
 
         /// The price list: four columns that share their lines.
@@ -1047,9 +1048,8 @@ namespace Yol.EditorTools
 
         // --- scene ------------------------------------------------------------------------------------------------
 
-        static void Scene(Dictionary<string, GameObject> props, GameObject carPrefab, GameObject playerPrefab, GameObject itemPrefab)
+        static void Scene(Dictionary<string, GameObject> props, Settlement[] places, GameObject carPrefab, GameObject playerPrefab, GameObject itemPrefab)
         {
-            var world = JsonUtility.FromJson<World>(File.ReadAllText(Root + "Art/World.json"));
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             // light and atmosphere, all from the palette
@@ -1068,77 +1068,43 @@ namespace Yol.EditorTools
             RenderSettings.ambientGroundColor = Palette.Taupe;
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogColor = Color.Lerp(Palette.Tone(Palette.Sand, 2), Palette.Tone(Palette.Sage, 2), .4f);
-            RenderSettings.fogStartDistance = 60;
-            RenderSettings.fogEndDistance = 850;
+            RenderSettings.fogColor = Haze;
+            // Shaped and measured around the eyes in Stylized.hlsl. It has to end before the ground does (Land.Horizon).
+            RenderSettings.fogStartDistance = 0;
+            RenderSettings.fogEndDistance = 540;
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
             RenderSettings.reflectionIntensity = 0;
 
             var air = new GameObject("Atmosphere").AddComponent<Atmosphere>();
             air.Mist = Color.Lerp(Palette.Tone(Palette.Sand, 3), Palette.Tone(Palette.Sage, 3), .35f);
-            air.Top = world.spawn.y - 2;
 
             var volume = new GameObject("Post").AddComponent<Volume>();
             volume.isGlobal = true;
             volume.sharedProfile = Profile();
 
             var land = new GameObject("Land").AddComponent<Land>();
-            (land.Size, land.Pieces, land.Ground, land.Foliage) = (world.size, world.pieces, mats["Ground"], mats["Foliage"]);
-            land.Kinds = world.kinds.Select(k => props[k]).ToArray();
+            (land.Ground, land.Foliage) = (mats["Ground"], mats["Foliage"]);
+            land.Kinds = Enum.GetNames(typeof(PropKind)).Select(k => props[k]).ToArray();
             land.Blades = GrassColours();
-            for (int i = 0; i < 4; i++) // nobody walks off the edge of the world
-            {
-                var wall = Box<BoxCollider>(land.transform, "Edge", 0, Vector3.zero, new Vector3(world.size, 500, 2), false);
-                wall.transform.localRotation = Quaternion.Euler(0, 90 * i, 0);
-                wall.transform.localPosition = wall.transform.localRotation * Vector3.forward * (world.size / 2 - 8);
-            }
+            new GameObject("Road").AddComponent<RoadPath>();
+            var station = new GameObject("Places").AddComponent<Station>();
+            (station.ItemPrefab, station.Kinds) = (itemPrefab.GetComponent<Item>(), places);
 
-            var road = new GameObject("Road").AddComponent<RoadPath>();
-            (road.Roads, road.Puddles, road.Rough) = (world.roads, world.puddles, world.rough);
-            road.Yards = world.places.Select(p => new RoadPath.Yard { x = p.x, y = p.y, z = p.z, yaw = p.yaw, w = 10.5f, d = 11 }).Concat(world.yards).ToArray();
-
-            var station = BuildSettlements(world.places, itemPrefab);
-
-            var sp = world.spawn;
+            // Where all this stands is decided when a country begins.
             var car = (GameObject)PrefabUtility.InstantiatePrefab(carPrefab);
-            car.transform.SetPositionAndRotation(new Vector3(sp.x, sp.y + .06f, sp.z), Quaternion.Euler(0, sp.yaw, 0));
-
-            land.Open(); // only while things are put on it
-            land.Hold(car.transform.position, 20);
             var spawns = new GameObject("SpawnPoints").transform;
-            var points = new Transform[4];
-            for (int i = 0; i < 4; i++)
-            {
-                float side = i % 2 == 0 ? -1 : 1;
-                Vector3 p = car.transform.TransformPoint(new Vector3(side * 2.6f, 0, i < 2 ? 1.6f : -2.4f));
-                if (!Physics.Raycast(p + Vector3.up * 10, Vector3.down, out var hit, 30, 1)) throw new Exception("No ground under spawn " + i);
-                points[i] = Anchor(spawns, "Spawn" + i, hit.point + Vector3.up * .05f);
-                points[i].rotation = car.transform.rotation * Quaternion.Euler(0, side < 0 ? 90 : -90, 0);
-            }
-
-            // what the four friends start with, beside the car
-            var start = new GameObject("StartingGoods").transform;
-            var first = new[] { ItemKind.Bag, ItemKind.Cash, ItemKind.Canteen, ItemKind.Canteen, ItemKind.Apple, ItemKind.Apple, ItemKind.Sandwich, ItemKind.FirstAid, ItemKind.Paper };
-            for (int i = 0; i < first.Length; i++)
-            {
-                Vector3 p = car.transform.TransformPoint(new Vector3(-.9f + (i % 4) * .6f, 0, -6.3f - i / 4 * .55f));
-                if (!Physics.Raycast(p + Vector3.up * 10, Vector3.down, out var hit, 30, 1)) throw new Exception("No ground under starting item " + i);
-                var a = Anchor(start, first[i].ToString(), hit.point);
-                a.rotation = Quaternion.FromToRotation(Vector3.up, hit.normal) * car.transform.rotation * Quaternion.Euler(0, 180, 0);
-                station.Stock = station.Stock.Append(new Station.Goods { Kind = first[i], At = a, Once = true }).ToArray();
-            }
-
-            land.Close();
+            var points = Enumerable.Range(0, 4).Select(i => Anchor(spawns, "Spawn" + i, new Vector3(i, 0, 4))).ToArray();
 
             var cam = new GameObject("Main Camera") { tag = "MainCamera" }.AddComponent<Camera>();
             cam.gameObject.AddComponent<AudioListener>();
             cam.fieldOfView = Land.ViewAngle;
             cam.nearClipPlane = .04f;
-            cam.farClipPlane = 900;
+            cam.farClipPlane = 600;
             cam.transform.position = car.transform.TransformPoint(new Vector3(6, 2.5f, 8));
             land.Eye = cam.transform;
             var cd = cam.GetUniversalAdditionalCameraData();
             cd.renderPostProcessing = true;
+            cd.dithering = true; // or the fog shows its steps
 
             var nmGo = new GameObject("NetworkManager");
             var transport = nmGo.AddComponent<UnityTransport>();

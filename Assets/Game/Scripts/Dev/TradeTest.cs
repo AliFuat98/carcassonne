@@ -14,11 +14,13 @@ namespace Yol
     public partial class AutoTest
     {
         static Trade Market => Trade.Instance;
-        Board BoardOf(int place) => FindObjectsByType<Board>(FindObjectsSortMode.None).First(b => b.Place == place);
+        static Board BoardOf(int place) => Station.Instance.At(place).Board;
+        /// Number of the nearest petrol station; the village where everything starts is 0.
+        static int Pumps => Places.NumberOf(SpotOf(PlaceKind.Station).Id);
         /// What the crew has, less what it owes.
         static int Purse => Player.All.Sum(p => p.Inventory.Money) - Market.Debt;
-        static Vector3 Desk(int place) => Station.Instance.Depots[place].transform.position;
-        static Vector3 Notice(int i) => Station.Instance.Jobs[i].transform.position;
+        static Vector3 Desk(int place) => Station.Instance.Depot(place).transform.position;
+        static Vector3 Notice(int i) => Station.Instance.Notice(i).transform.position;
 
         IEnumerator TradeTest()
         {
@@ -34,18 +36,20 @@ namespace Yol
 
         IEnumerator AtDesk(int place)
         {
-            var desk = Station.Instance.Depots[place].transform;
+            yield return Visit(place);
+            var desk = Station.Instance.Depot(place).transform;
             yield return Go(desk.position + desk.forward * 1.3f);
         }
 
         IEnumerator AtBoard(int place)
         {
+            yield return Visit(place);
             var b = BoardOf(place).transform;
             yield return Go(b.position + b.forward * 1.5f);
         }
 
         /// Goods straight into the hands, as if bought for this much.
-        Item Given(ItemKind kind, byte origin, int paid)
+        Item Given(ItemKind kind, ushort origin, int paid)
         {
             var it = Item.ServerSpawn(Station.Instance.ItemPrefab, kind, Me.transform.position, Quaternion.identity, new Deed { Seller = Deed.Nobody, Origin = origin, Paid = (ushort)paid });
             it.ServerPut(ItemWhere.Hands, Me.NetworkObjectId);
@@ -86,11 +90,11 @@ namespace Yol
                 yield return new WaitForSeconds(.4f);
                 yield return Shot("m_cash" + sum);
             }
-            for (int place = 0; place < Trade.Places.Length; place++)
-                Log($"HANDLING prices {Trade.Places[place].Name}: " + string.Join(", ", Enumerable.Range(0, Trade.Kinds).Select(Trade.Good).Select(k => $"{k} {Market.QuoteOf(place, k).Price}{(Trade.Sells(place, k) ? " to buy" : "")}")));
+            for (int place = 0; place < Places.All.Count; place++)
+                Log($"HANDLING prices {Places.All[place].Name}: " + string.Join(", ", Enumerable.Range(0, Trade.Kinds).Select(Trade.Good).Select(k => $"{k} {Market.QuoteOf(place, k).Price}{(Trade.Sells(place, k) ? " to buy" : "")}")));
 
             // the boards, from where one stands to read them
-            for (int place = 0; place < Trade.Places.Length; place++)
+            for (int place = 0, count = Places.All.Count; place < count; place++)
             {
                 yield return AtBoard(place);
                 var b = BoardOf(place);
@@ -98,12 +102,13 @@ namespace Yol
                 yield return new WaitForSeconds(.8f);
                 yield return Shot("m_board" + place);
                 yield return From("m_place" + place, b.transform.position + b.transform.forward * 7 + b.transform.right * 3.5f, b.transform.position + Vector3.down * .8f);
-                Check(b.Goods.text.Contains("Karpuz") && b.Heard.text.StartsWith("EN İYİ YER") && b.Heard.text.Contains(Trade.Places[Market.Best(place, ItemKind.Eggs, false).place].Name), $"board {place} is written on");
+                Check(b.Goods.text.Contains("Karpuz") && b.Heard.text.StartsWith("EN İYİ YER") && b.Heard.text.Contains(Places.All[Market.Best(place, ItemKind.Eggs, false).place].Short), $"board {place} is written on");
                 string price = Market.SellPrice(place, ItemKind.Fridge).ToString();
                 Check(b.Sell.text.Contains(price), $"it says {price} for a fridge");
             }
 
             // too dear, then bought
+            yield return AtDesk(0);
             var melons = Nearest(ItemKind.Melons);
             int ask = Market.PriceOf(melons);
             Market.DevMoney(5);
@@ -130,14 +135,14 @@ namespace Yol
             yield return Until(() => Purse == had + back && !Me.Inventory.Hands, 2, "money back");
 
             // sold elsewhere, again and again: the price gives way
-            yield return AtDesk(1);
+            yield return AtDesk(Pumps);
             string row = "";
             for (int i = 0; i < 6; i++)
             {
                 var it = Given(ItemKind.Eggs, 0, 33);
                 yield return Until(() => Me.Inventory.Hands == it, 1, "eggs in the hands");
-                int pay = Market.Offer(it, 1), before = Purse;
-                yield return Look(() => Desk(1), $"Sat: Yumurta kolisi, %100 sağlam, {pay} lira (33 liraya aldın)", true);
+                int pay = Market.Offer(it, Pumps), before = Purse;
+                yield return Look(() => Desk(Pumps), $"Sat: Yumurta kolisi, %100 sağlam, {pay} lira (33 liraya aldın)", true);
                 if (i == 0) yield return Shot("m_sell");
                 next.Interact = true;
                 yield return Until(() => Purse == before + pay && !Me.Inventory.Hands && Me.Inventory.Held && Me.Inventory.Held.Kind == ItemKind.Cash, 2, $"sold for {pay}, the money is in the hand");
@@ -145,38 +150,38 @@ namespace Yol
                 row += $" {pay}";
             }
             Log("HANDLING six eggs one after another:" + row);
-            Check(Market.QuoteOf(1, ItemKind.Eggs).Price < int.Parse(row.Trim().Split(' ')[0]) * .7f, "selling many at once spoils the price");
+            Check(Market.QuoteOf(Pumps, ItemKind.Eggs).Price < int.Parse(row.Trim().Split(' ')[0]) * .7f, "selling many at once spoils the price");
 
             // small things and fuel on the slate
             Market.DevMoney(1);
-            var st = Station.Instance.transform;
+            var st = Built(PlaceKind.Station).transform;
             yield return Go(st.TransformPoint(new Vector3(3.9f, 0, -7.4f)));
             var apple = Item.All.Where(i => i.Kind == ItemKind.Apple && i.ForSale).OrderBy(i => (i.transform.position - Me.transform.position).sqrMagnitude).First();
             yield return Look(() => apple.transform.position + Vector3.up * .05f, "Elmayı al, 2 lira (veresiye)", true);
             next.Interact = true;
             yield return Until(() => Me.Inventory.Find(ItemKind.Apple) && Market.Debt == 1 && Me.Inventory.Money == 0 && !Me.Inventory.Find(ItemKind.Cash), 1, "an apple, half of it on the slate");
-            yield return AtBoard(1);
-            Me.LookAt(BoardOf(1).transform.position + Vector3.down * .55f);
+            yield return AtBoard(Pumps);
+            Me.LookAt(BoardOf(Pumps).transform.position + Vector3.down * .55f);
             yield return new WaitForSeconds(.8f);
-            Check(BoardOf(1).Goods.text.Contains("Veresiye borcu: 1 lira"), "the board says what is owed");
+            Check(BoardOf(Pumps).Goods.text.Contains("Veresiye borcu: 1 lira"), "the board says what is owed");
             yield return Shot("m_debt");
-            var fridge = Item.All.First(i => i.Kind == ItemKind.Fridge && i.ForSale);
+            var fridge = Nearest(ItemKind.Fridge);
             yield return Go(fridge.transform.position + st.right * 1.5f);
             yield return Look(() => fridge.Trigger.bounds.center, $"Buzdolabı {Market.PriceOf(fridge)} lira, üstündeki para yetmiyor", false);
             // the next sale pays it, and full pockets leave the money on the table
             while (Me.Inventory.FreeSlot() >= 0) Item.ServerSpawn(Station.Instance.ItemPrefab, ItemKind.Can, Me.transform.position, Quaternion.identity).ServerPut(ItemWhere.Slot, Me.NetworkObjectId, Me.Inventory.FreeSlot());
-            yield return AtDesk(1);
+            yield return AtDesk(Pumps);
             var last = Given(ItemKind.Eggs, 0, 33);
             yield return Until(() => Me.Inventory.Hands == last, 1, "eggs in the hands");
-            int gets = Market.Offer(last, 1);
-            yield return Use(() => Desk(1), $"Sat: Yumurta kolisi, %100 sağlam, {gets} lira, 1 lirası borca (33 liraya aldın)");
+            int gets = Market.Offer(last, Pumps);
+            yield return Use(() => Desk(Pumps), $"Sat: Yumurta kolisi, %100 sağlam, {gets} lira, 1 lirası borca (33 liraya aldın)");
             yield return Until(() => Market.Debt == 0 && Item.All.Any(i => i.Kind == ItemKind.Cash && i.Place.Where == ItemWhere.Ground), 2, "slate is clean, pockets are full");
             var left = Item.All.First(i => i.Kind == ItemKind.Cash);
             yield return new WaitForSeconds(.4f);
             Me.LookAt(left.transform.position);
             yield return null;
             yield return Shot("m_table");
-            Check(left.Amount == gets - 1 && Vector3.Distance(left.transform.position, Desk(1)) < .9f, $"{left.Amount} lira on the table");
+            Check(left.Amount == gets - 1 && Vector3.Distance(left.transform.position, Desk(Pumps)) < .9f, $"{left.Amount} lira on the table");
 
             // a long time in one go, with the six sales forgotten
             var (levels, pushes) = Market.ServerState;
@@ -187,15 +192,15 @@ namespace Yol
             var worst = Enumerable.Repeat(9f, n).ToArray();
             var good = new int[n];
             var most = new float[n];
-            var top = Enumerable.Range(0, n).Select(_ => new int[Trade.Places.Length]).ToArray();
+            var top = Enumerable.Range(0, n).Select(_ => new int[Places.All.Count]).ToArray();
             for (int t = 0; t < 400; t++)
             {
                 Market.ServerChange();
                 for (int k = 0; k < n; k++)
                 {
                     var kind = Trade.Good(k);
-                    int from = Trade.Sells(0, kind) ? 0 : 1; // the two that sell next to where the journey begins
-                    int buy = Market.QuoteOf(from, kind).Price, sell = Market.SellPrice(1 - from, kind);
+                    int from = Trade.Sells(0, kind) ? 0 : Pumps; // the two that sell next to where the journey begins
+                    int buy = Market.QuoteOf(from, kind).Price, sell = Market.SellPrice(Pumps - from, kind);
                     var best = Market.Best(from, kind, true);
                     top[k][best.place]++;
                     most[k] = Mathf.Max(most[k], best.price / (float)buy);
@@ -204,7 +209,7 @@ namespace Yol
                 }
                 if (t % 100 == 0) yield return null;
             }
-            for (int k = 0; k < n; k++) Log($"HANDLING {Trade.Good(k)} sells for {low[k]}-{high[k]}, at worst {worst[k]:0.00} times the cost, worth the short trip {good[k] / 4}% of the time; the best place pays up to {most[k]:0.0} times the cost and is {string.Join(", ", top[k].Select((c, i) => (c, i)).Where(p => p.c > 0).Select(p => $"{Trade.Places[p.i].Name} {p.c / 4}%"))}");
+            for (int k = 0; k < n; k++) Log($"HANDLING {Trade.Good(k)} sells for {low[k]}-{high[k]}, at worst {worst[k]:0.00} times the cost, worth the short trip {good[k] / 4}% of the time; the best place pays up to {most[k]:0.0} times the cost and is {string.Join(", ", top[k].Select((c, i) => (c, i)).Where(p => p.c > 0).Select(p => $"{Places.All[p.i].Name} {p.c / 4}%"))}");
             yield return AtBoard(0);
             Me.LookAt(BoardOf(0).transform.position + Vector3.down * .55f);
             yield return new WaitForSeconds(.8f);
@@ -216,12 +221,12 @@ namespace Yol
         IEnumerator FreightSteps()
         {
             var freight = Freight.Instance;
-            Check(Enumerable.Range(0, 3 * Trade.Places.Length).All(i => freight.At(i).Id != 0 && freight.At(i).To != i / 3 && freight.At(i).To < Trade.Places.Length), "three notices on every board, all of them to somewhere else");
-            Log("HANDLING notices: " + string.Join("; ", Enumerable.Range(0, 3 * Trade.Places.Length).Select(i => $"{Trade.Places[i / 3].Name}: {freight.At(i).Text} {freight.At(i).Fee}")));
+            Check(Enumerable.Range(0, 3 * Places.All.Count).Where(i => Places.Instance.IsOpen(i / 3)).All(i => freight.At(i).Id != 0 && freight.At(i).To != i / 3 && freight.At(i).To < Places.All.Count), "three notices on every board, all of them to somewhere else");
+            Log("HANDLING notices: " + string.Join("; ", Enumerable.Range(0, 3 * Places.All.Count).Where(i => freight.At(i).Id != 0).Select(i => $"{Places.All[i / 3].Name}: {freight.At(i).Text} {freight.At(i).Fee}")));
             Check(Enumerable.Range(0, 3).Select(i => freight.At(i).Kind).Distinct().Count() == 3, "about different goods");
             Market.DevMoney(0);
             yield return AtBoard(0);
-            string Ask(Job j) => $"İşi al: {Trade.Places[j.To].To} {j.Count} {j.Info().Name.ToLower(ItemInfo.Turkish)}, {j.Count * j.Fee} lira";
+            string Ask(Job j) => $"İşi al: {Places.All[j.To].To} {j.Count} {j.Info().Name.ToLower(ItemInfo.Turkish)}, {j.Count * j.Fee} lira";
 
             // taken and given up again
             var first = freight.At(1);
@@ -232,7 +237,7 @@ namespace Yol
             Item[] Mine(Job j) => Item.All.Where(i => i.Deed.Job == j.Id).ToArray();
             Check(Mine(first).Length == first.Count, $"{first.Count} {first.Kind} wait");
             yield return new WaitForSeconds(.6f);
-            var pad = Station.Instance.LoadSpots[0].position;
+            var pad = Station.Instance.At(0).Loads[0].position;
             yield return From("j_waiting", pad + BoardOf(0).transform.forward * 3.4f + Vector3.up * 1.9f, pad + Vector3.up * .5f);
             yield return Hold(() => Notice(1), "İşten vazgeç, malı sahibine bırak", () => !freight.At(1).Taken);
             Check(Mine(first).Length == 0 && freight.At(1).Id == 0 && Purse == 0, "goods fetched, nothing to pay");
@@ -250,13 +255,14 @@ namespace Yol
             int earned = 0, left = pieces.Length;
             foreach (var it in pieces)
             {
+                yield return Visit(0);
                 yield return Before(it);
-                yield return Use(() => it.Trigger.bounds.center, $"{it.Info.Take} (emanet, {Trade.Places[job.To].To} gidecek)");
+                yield return Use(() => it.Trigger.bounds.center, $"{it.Info.Take} (emanet, {Places.All[job.To].To} gidecek)");
                 yield return Until(() => Me.Inventory.Hands == it, 1, "picked it up for nothing");
                 if (it == pieces[0])
                 {
                     yield return AtDesk(0);
-                    yield return Look(() => Desk(0), $"Bu emanet {Trade.Places[job.To].To} gidecek", false);
+                    yield return Look(() => Desk(0), $"Bu emanet {Places.All[job.To].To} gidecek", false);
                 }
                 yield return AtDesk(job.To);
                 int pay = Freight.Pay(job, it);
@@ -314,7 +320,7 @@ namespace Yol
             Car.DevFuel(17);
             Car.Damage.ServerRestore(.6f, .3f, new Vector2(.4f, 0), new Vector4(1, .5f, 1, 0));
             yield return new WaitForSeconds(1.5f);
-            int count = Item.All.Count(i => !i.ForSale), price = Market.QuoteOf(1, ItemKind.Eggs).Price;
+            int count = Item.All.Count(i => !i.ForSale), price = Market.QuoteOf(Pumps, ItemKind.Eggs).Price;
             string took = "";
             for (int i = 0; i < 5; i++)
             {
@@ -324,14 +330,14 @@ namespace Yol
                 took += $" {watch.Elapsed.TotalMilliseconds:0.0}";
             }
             Log($"HANDLING saving holds the game up for{took} ms with {count} things");
-            Vector3 at = Car.transform.position;
+            var at = WorldPoint.Of(Car.transform.position);
             float lostY = lost.transform.position.y;
 
             // out through the menu
             FindFirstObjectByType<Hud>().SetPaused(true);
             yield return new WaitForSeconds(.3f);
             yield return Shot("s_pause");
-            Check(Caption("leave") == "Kaydet ve çık" && Caption("jobs").Contains(Trade.Places[job.To].To), "pause menu tells about saving and jobs");
+            Check(Caption("leave") == "Kaydet ve çık" && Caption("jobs").Contains(Places.All[job.To].To), "pause menu tells about saving and jobs");
             yield return Press("leave");
             yield return Until(() => !Me && GameSession.Instance && GameSession.Instance.Playing == false && Seen("title"), 8, "back at the title");
             yield return new WaitForSeconds(1);
@@ -343,8 +349,8 @@ namespace Yol
             yield return Until(() => Me && Item.All.Count > 10, 10, "continued");
             yield return new WaitForSeconds(1.5f);
             var kept = Item.All.Single(i => i.Kind == ItemKind.Cash);
-            Check(kept.Amount == 237 && Vector3.Distance(kept.transform.position, Car.transform.position) < 9 && Market.QuoteOf(1, ItemKind.Eggs).Price == price, $"money behind the truck and prices ({kept.Amount}, {Market.QuoteOf(1, ItemKind.Eggs).Price} for {price})");
-            Check(Vector3.Distance(Car.transform.position, at) < .3f, $"truck stands where it stood (off by {Vector3.Distance(Car.transform.position, at):0.00} m)");
+            Check(kept.Amount == 237 && Vector3.Distance(kept.transform.position, Car.transform.position) < 9 && Market.QuoteOf(Pumps, ItemKind.Eggs).Price == price, $"money behind the truck and prices ({kept.Amount}, {Market.QuoteOf(Pumps, ItemKind.Eggs).Price} for {price})");
+            Check(Went(WorldPoint.Of(Car.transform.position), at) < .3f, $"truck stands where it stood (off by {Went(WorldPoint.Of(Car.transform.position), at):0.00} m)");
             Check(Mathf.Abs(Car.Fuel - 17) < .1f && Mathf.Abs(Car.Damage.Engine - .6f) < .01f && Car.Damage.Flat(3) && Mathf.Abs(Car.Damage.Tyre(1) - .5f) < .01f, "fuel and damage");
             Check(Item.All.Count(i => !i.ForSale) == count, $"nothing lost or doubled ({Item.All.Count(i => !i.ForSale)} for {count})");
             Check(freight != Freight.Instance && Freight.Instance.At(slot).Equals(job), "the job goes on");
@@ -388,7 +394,7 @@ namespace Yol
             var older = SaveGame.Read();
             older.Version = 1;
             older.Money = 55;
-            older.At = new Vector3(0, -3, 0); // on the small map there was before, with two places
+            older.At = default; // on the small map there was before, with two places
             older.Jobs = older.Jobs.Take(6).ToArray();
             (older.Levels, older.Pushes) = (older.Levels.Take(6).ToArray(), older.Pushes.Take(6).ToArray());
             older.Things = older.Things.Where(t => t.Kind != ItemKind.Cash).ToArray();
@@ -396,7 +402,7 @@ namespace Yol
             yield return Until(() => Me && Item.All.Count > 10, 10, "continued again");
             yield return new WaitForSeconds(1.5f);
             Check(Item.All.Single(i => i.Kind == ItemKind.Cash).Amount == 55, "an older save brings its money along");
-            Check(Car.transform.up.y > .9f && Vector3.Distance(Car.transform.position, GameObject.Find("Village").transform.position) < 40, "from the old small map it goes on in the village");
+            Check(Car.transform.up.y > .9f && Vector3.Distance(Car.transform.position, Built(PlaceKind.Village).transform.position) < 40, "from the old small map it goes on in the village");
             GameSession.Instance.Leave();
             yield return Until(() => !Me && Seen("title"), 8, "left once more");
             yield return new WaitForSeconds(.5f);
@@ -454,9 +460,9 @@ namespace Yol
             int had = Me.Inventory.Money, cost = Market.PriceOf(eggs);
             yield return Use(() => eggs.Trigger.bounds.center, $"{eggs.Info.Take}, {cost} lira");
             yield return Until(() => Me.Inventory.Hands == eggs && Me.Inventory.Money == had - cost, 2, $"guest bought eggs for {cost}");
-            yield return AtDesk(1);
-            int pay = Market.Offer(eggs, 1);
-            yield return Use(() => Desk(1), $"Sat: Yumurta kolisi, %100 sağlam, {pay} lira ({cost} liraya aldın)");
+            yield return AtDesk(Pumps);
+            int pay = Market.Offer(eggs, Pumps);
+            yield return Use(() => Desk(Pumps), $"Sat: Yumurta kolisi, %100 sağlam, {pay} lira ({cost} liraya aldın)");
             yield return Until(() => Me.Inventory.Money == had - cost + pay && Me.Inventory.Held && Me.Inventory.Held.Kind == ItemKind.Cash, 2, $"and sold them for {pay}");
         }
     }

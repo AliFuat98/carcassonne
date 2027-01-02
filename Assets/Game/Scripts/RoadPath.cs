@@ -1,63 +1,42 @@
 using System;
+using Unity.Mathematics;
 using UnityEngine;
 
 namespace Yol
 {
-    /// The roads and the trodden yards, written by the world builder. Knows where the ground is firm.
+    /// Answers where the ground is firm, where the water stands and where the nearest road is. Reads the plan of the country.
     public class RoadPath : MonoBehaviour
     {
-        [Serializable]
-        public class Road
-        {
-            public Vector3[] points;
-            /// It comes back to where it began.
-            public bool closed;
-            /// Half the width of the firm part.
-            public float half;
-        }
-
-        /// Flat trodden ground around a building: its middle, how it is turned, half its width and depth.
-        [Serializable]
-        public class Yard { public float x, y, z, yaw, w, d; }
-
         public static RoadPath Instance { get; private set; }
 
-        /// The first is the main road, once around the country.
-        public Road[] Roads;
-        public Yard[] Yards = Array.Empty<Yard>();
-        /// x, y, z middle of the water, w its radius.
-        public Vector4[] Puddles = Array.Empty<Vector4>();
-        /// Where the first bad stretch of the main road begins.
-        public int Rough;
-
-        public Vector3[] Points => Roads[0].points;
-
-        const float Shoulder = 1.6f; // from firm ground to grass, as painted in ArtSource/world.py
+        const float Shoulder = 1.6f; // from firm ground to grass, as painted in LandJobs.cs
 
         void Awake() => Instance = this;
 
-        /// Nearest point of the main road.
-        public int Nearest(Vector3 p) => Nearest(Points, p);
-
-        static int Nearest(Vector3[] points, Vector3 p)
+        static (int2 region, float2 at) Where(Vector3 p)
         {
-            int best = 0;
-            for (int i = 1; i < points.Length; i++)
-                if ((points[i] - p).sqrMagnitude < (points[best] - p).sqrMagnitude) best = i;
-            return best;
+            var w = WorldPoint.Of(p);
+            int2 region = Country.RegionAt(w.X, w.Z);
+            return (region, new float2((float)(w.X - (double)region.x * Country.Region), (float)(w.Z - (double)region.y * Country.Region)));
         }
+
+        static Vector3 Local(int2 region, float2 at, float h) => new WorldPoint { X = (double)region.x * Country.Region + at.x, Y = h, Z = (double)region.y * Country.Region + at.y }.Local;
 
         /// Nearest point of any road, and which way it goes there.
         public Vector3 Nearest(Vector3 p, out Vector3 along)
         {
-            Vector3 best = Vector3.positiveInfinity;
+            var (region, at) = Where(p);
+            float least = float.MaxValue;
+            Vector3 best = p;
             along = Vector3.forward;
-            foreach (var road in Roads)
+            foreach (var (road, shift) in Places.Country.RoadsNear(region, at, at, Country.Region))
             {
-                int i = Nearest(road.points, p), n = road.points.Length;
-                if ((road.points[i] - p).sqrMagnitude >= (best - p).sqrMagnitude) continue;
-                best = road.points[i];
-                along = i + 1 < n ? road.points[i + 1] - best : road.closed ? road.points[0] - best : best - road.points[i - 1];
+                int i = road.Nearest(at - shift, out float away);
+                if (away >= least) continue;
+                least = away;
+                best = Local(region, road.P[i] + shift, road.H[i]);
+                float2 d = road.Along(i);
+                along = new Vector3(d.x, 0, d.y);
             }
             return best;
         }
@@ -73,41 +52,48 @@ namespace Yol
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (DevLooseness is { } same) return same;
 #endif
+            if (Places.Country == null) return 0;
+            var (region, at) = Where(p);
             float loose = 1;
-            foreach (var road in Roads) loose = Mathf.Min(loose, Mathf.InverseLerp(0, Shoulder, Distance(road, p) - road.half));
-            if (InPuddle(p)) loose = Mathf.Max(loose, .6f); // mud
-            if (loose == 0) return 0;
-            foreach (var yard in Yards)
+            foreach (var (road, shift) in Places.Country.RoadsNear(region, at, at, 12))
             {
-                float x = p.x - yard.x, z = p.z - yard.z;
-                if (x * x + z * z > 400) continue;
-                Vector3 l = Quaternion.Euler(0, -yard.yaw, 0) * new Vector3(x, 0, z);
-                loose = Mathf.Min(loose, Mathf.InverseLerp(.8f, 2.6f, Mathf.Max(Mathf.Abs(l.x) - yard.w, Mathf.Abs(l.z) - yard.d)));
+                float2 q = at - shift;
+                int i = road.Nearest(q, out _);
+                float d = math.min(Beside(road, i, q), Beside(road, i - 1, q));
+                loose = Mathf.Min(loose, Mathf.InverseLerp(0, Shoulder, d - road.Half));
+                foreach (var h in road.Holes)
+                    if (h.Wet && math.distance(h.At, q) < h.R * .85f) return Mathf.Max(loose, .6f); // mud
             }
+            if (loose == 0) return 0;
+            for (int j = -1; j <= 1; j++)
+                for (int k = -1; k <= 1; k++)
+                {
+                    int2 id = region + new int2(k, j);
+                    float2 q = at - new float2(k, j) * Country.Region;
+                    if (math.distancesq(Places.Country.SpotOf(id).At, q) > 200 * 200) continue;
+                    var town = Places.Country.TownOf(id);
+                    loose = Mathf.Min(loose, Yard(town.Core, q));
+                    foreach (var (pad, _) in town.Homes) loose = Mathf.Min(loose, Yard(pad, q));
+                }
             return loose;
+        }
+
+        static float Yard(Pad pad, float2 p) => Mathf.InverseLerp(.8f, 2.6f, pad.Outside(p));
+
+        static float Beside(Country.Road road, int i, float2 p)
+        {
+            if (i < 0 || i + 1 >= road.P.Length) return float.MaxValue;
+            float2 a = road.P[i], ab = road.P[i + 1] - a;
+            return math.distance(p, a + ab * math.saturate(math.dot(p - a, ab) / math.lengthsq(ab)));
         }
 
         public bool InPuddle(Vector3 p)
         {
-            foreach (var w in Puddles)
-                if ((new Vector2(p.x - w.x, p.z - w.z)).sqrMagnitude < w.w * w.w && Mathf.Abs(p.y - w.y) < .5f) return true;
+            var (region, at) = Where(p);
+            foreach (var (road, shift) in Places.Country.RoadsNear(region, at, at, 12))
+                foreach (var h in road.Holes)
+                    if (h.Wet && math.distance(h.At, at - shift) < h.R * .85f) return true;
             return false;
-        }
-
-        /// Metres from the middle of the road, seen from above.
-        static float Distance(Road road, Vector3 p)
-        {
-            var q = new Vector2(p.x, p.z);
-            float best = float.MaxValue;
-            int n = road.points.Length;
-            for (int i = road.closed ? 0 : 1; i < n; i++)
-            {
-                Vector3 from = road.points[i > 0 ? i - 1 : n - 1], to = road.points[i];
-                Vector2 a = new(from.x, from.z), ab = new Vector2(to.x, to.z) - a;
-                float t = Mathf.Clamp01(Vector2.Dot(q - a, ab) / ab.sqrMagnitude);
-                best = Mathf.Min(best, (a + ab * t - q).sqrMagnitude);
-            }
-            return Mathf.Sqrt(best);
         }
     }
 }

@@ -40,7 +40,7 @@ Shader "Yol/Palette Sky"
             {
                 float3 d = normalize(i.dir);
                 float h = saturate(d.y);
-                float3 c = lerp(_Horizon.rgb, _Middle.rgb, smoothstep(0, .16, h));
+                float3 c = lerp(_Horizon.rgb, _Middle.rgb, smoothstep(.03, .2, h));
                 c = lerp(c, _Top.rgb, smoothstep(.10, .62, h));
                 float s = dot(d, normalize(_SunDir.xyz));
                 c = lerp(c, _Sun.rgb, saturate(pow(saturate(s), 24)) * .45);

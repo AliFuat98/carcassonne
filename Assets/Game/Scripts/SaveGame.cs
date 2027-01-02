@@ -11,8 +11,8 @@ namespace Yol
     /// to the crew. What players carry lies beside the truck next time, since anybody may join then.
     public static class SaveGame
     {
-        /// 1: money was a number, not a thing. 2: before the big map.
-        const int Version = 3;
+        /// 1: money was a number, not a thing. 2: before the big map. 3: before every journey had a country of its own.
+        const int Version = 4;
 
         [Serializable]
         public class Thing
@@ -24,7 +24,7 @@ namespace Yol
             public int Index, Bag = -1;
             /// It was in somebody's hands or pockets.
             public bool Carried;
-            public Vector3 At;
+            public WorldPoint At;
             public Quaternion Turn;
             public BedPose Bed;
             public Deed Deed;
@@ -37,7 +37,10 @@ namespace Yol
             /// Minutes played, and when it was saved.
             public float Minutes;
             public long When;
-            public Vector3 At;
+            /// The country, and the places in it that have a number.
+            public int Seed;
+            public PlaceRef[] Places;
+            public WorldPoint At;
             public Quaternion Turn;
             public float Fuel, Engine, Pull;
             public Vector2 Dents;
@@ -133,19 +136,64 @@ namespace Yol
             return new Data
             {
                 Version = Version, Debt = Trade.Instance.Debt, Minutes = minutes + (Time.unscaledTime - since) / 60, When = DateTime.Now.Ticks,
-                At = car.transform.position, Turn = car.transform.rotation, Fuel = car.Fuel, Engine = damage.Engine, Pull = damage.Pull, Dents = damage.Dents, Tyres = damage.Tyres,
+                Seed = Places.Country.Seed, Places = Places.Instance.ServerState,
+                At = WorldPoint.Of(car.transform.position), Turn = car.transform.rotation, Fuel = car.Fuel, Engine = damage.Engine, Pull = damage.Pull, Dents = damage.Dents, Tyres = damage.Tyres,
                 Levels = level, Pushes = push, Jobs = Freight.Instance.ServerState,
                 Things = items.Select(i => new Thing
                 {
                     Kind = i.Kind, Amount = i.Amount, Where = i.Place.Where, Index = i.Place.Index, Deed = i.Deed, Bed = i.Bed,
                     Bag = i.Place.Where == ItemWhere.InBag ? items.FindIndex(b => b.NetworkObjectId == i.Place.Holder) : -1,
                     Carried = i.Place.Where is ItemWhere.Slot or ItemWhere.Hands or ItemWhere.Worn,
-                    At = i.transform.position, Turn = i.transform.rotation
+                    At = WorldPoint.Of(i.transform.position), Turn = i.transform.rotation
                 }).ToArray()
             };
         }
 
         // --- server: continuing ---------------------------------------------------------------------------------------
+
+        /// Playtests travel through a country they know.
+        public static int? TestSeed;
+        static long? prepared;
+
+        /// A country nobody has seen yet.
+        static int NewSeed() => TestSeed ?? Guid.NewGuid().GetHashCode();
+
+        /// The scene is fresh: nothing stands anywhere yet.
+        public static void Forget() => prepared = null;
+
+        /// The country of this journey, or a new one for null, with the truck and the places to stand beside it. The title
+        /// already shows it, so most of the time it is there when the game begins.
+        public static void Prepare(Data data)
+        {
+            long which = data?.When ?? 0;
+            if (prepared == which) return;
+            prepared = which;
+            bool known = data is { Version: >= 4 };
+            Station.Instance.Clear();
+            Land.Instance.Begin(known ? data.Seed : NewSeed());
+            var car = GameSession.Cars[0];
+            WorldPoint at;
+            Quaternion turn;
+            if (known)
+            {
+                Origin.Follow(data.At.Local);
+                (at, turn) = Parking(data);
+            }
+            else
+            {
+                // in the yard of the first village, its nose along the street
+                var spot = Places.Country.SpotOf(default);
+                var yard = Places.Country.TownOf(default).Core;
+                var p = yard.At + yard.Front * 5.2f - yard.X * .5f;
+                at = new WorldPoint { X = p.x, Y = yard.H + .06f, Z = p.y };
+                turn = Quaternion.Euler(0, Country.Yaw(yard.X), 0);
+                Origin.Follow(at.Local);
+            }
+            Land.Instance.Hold(at.Local, 20);
+            car.transform.SetPositionAndRotation(at.Local, turn);
+            Physics.SyncTransforms();
+            GameSession.Instance.PlaceSpawns();
+        }
 
         /// Before the game is hosted: the truck and the spawn points have to be in place when the first player arrives.
         public static void Begin(Data data)
@@ -153,37 +201,29 @@ namespace Yol
             pending = data;
             minutes = data?.Minutes ?? 0;
             since = Time.unscaledTime;
-            if (data == null) return;
-            var car = GameSession.Cars[0];
-            if (data.Version < 3) // the old places are gone: everything starts again in the village
+            Places.Saved = data is { Version: >= 4 } ? data.Places : null;
+            Prepare(data);
+            if (data == null || data.Version >= 4) return;
+            // The old places are gone: everything starts again in a new village.
+            foreach (var t in data.Things)
             {
-                (data.At, data.Turn) = (car.transform.position, car.transform.rotation);
-                foreach (var t in data.Things) t.Carried |= t.Where == ItemWhere.Ground;
+                t.Carried |= t.Where == ItemWhere.Ground;
+                (t.Deed.Seller, t.Deed.Origin) = (Deed.Nobody, Deed.Nobody);
             }
-            var (at, turn) = Parking(data);
-            Land.Instance.Hold(at, 20);
-            car.transform.SetPositionAndRotation(at, turn);
-            Physics.SyncTransforms();
-            var free = Around(car).ToList();
-            var points = GameSession.Instance.SpawnPoints;
-            for (int i = 0; i < points.Length && free.Count > 0; i++)
-            {
-                Vector3 p = free[i % free.Count], to = car.transform.position - p;
-                points[i].SetPositionAndRotation(p + Vector3.up * .05f, Quaternion.Euler(0, Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg, 0));
-            }
+            (data.Levels, data.Pushes, data.Jobs) = (null, null, null);
         }
 
         /// Where the truck stood. On its side or lost somewhere it is put back on the road.
-        static (Vector3, Quaternion) Parking(Data data)
+        static (WorldPoint, Quaternion) Parking(Data data)
         {
-            Vector3 near = RoadPath.Instance.Nearest(data.At, out var along);
-            if ((data.At - near).magnitude < 150 && (data.Turn * Vector3.up).y > .85f) return (data.At + Vector3.up * .05f, data.Turn);
+            Vector3 stood = data.At.Local, near = RoadPath.Instance.Nearest(stood, out var along);
+            if ((stood - near).magnitude < 150 && (data.Turn * Vector3.up).y > .85f) return (WorldPoint.Of(stood + Vector3.up * .05f), data.Turn);
             if (Vector3.Dot(along, data.Turn * Vector3.forward) < 0) along = -along;
-            return (near + Vector3.up * .5f, Quaternion.LookRotation(along));
+            return (WorldPoint.Of(near + Vector3.up * .5f), Quaternion.LookRotation(along));
         }
 
         /// Free places to stand beside and behind the truck, the best first.
-        static IEnumerable<Vector3> Around(Car car)
+        public static IEnumerable<Vector3> Around(Car car)
         {
             int ground = LayerMask.GetMask("Default");
             foreach (float side in new[] { 2.6f, 3.4f })
@@ -223,7 +263,7 @@ namespace Yol
             {
                 var t = data.Things[i];
                 if (!Enum.IsDefined(typeof(ItemKind), t.Kind) || t.Deed.Job != 0 && !jobs) continue;
-                var (at, turn) = t.Carried ? Beside(car, beside++) : (t.At, t.Turn);
+                var (at, turn) = t.Carried ? Beside(car, beside++) : (t.At.Local, t.Turn);
                 // Saved while it was still falling.
                 if (t.Where == ItemWhere.Ground && Physics.Raycast(at + Vector3.up * .3f, Vector3.down, out var hit, 8, LayerMask.GetMask("Default"), QueryTriggerInteraction.Ignore) && hit.distance > .6f) at = hit.point;
                 items[i] = Item.ServerSpawn(Station.Instance.ItemPrefab, t.Kind, at, turn, t.Deed, t.Amount);
@@ -240,7 +280,7 @@ namespace Yol
         }
 
         /// In rows behind the truck, like the things a new journey starts with.
-        static (Vector3, Quaternion) Beside(Car car, int i)
+        public static (Vector3, Quaternion) Beside(Car car, int i)
         {
             Vector3 p = car.transform.TransformPoint(new Vector3(-.9f + i % 4 * .6f, 0, -6.3f - i / 4 * .6f));
             if (Physics.Raycast(p + Vector3.up * 1.6f, Vector3.down, out var hit, 6, LayerMask.GetMask("Default"), QueryTriggerInteraction.Ignore)) p = hit.point;

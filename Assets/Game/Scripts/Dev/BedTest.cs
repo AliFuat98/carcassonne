@@ -36,21 +36,19 @@ namespace Yol
         /// which: number of the road, 0 is the main one.
         IEnumerator Chauffeur(int which = 0)
         {
-            var road = RoadPath.Instance.Roads[which];
-            int n = road.points.Length;
-            int Nearest(Vector3 p) => Enumerable.Range(0, n).OrderBy(i => (road.points[i] - p).sqrMagnitude).First();
+            var road = Roads[which];
             // where the road ends it goes on aiming at the last point
-            int Step(int i, int by) => road.closed ? (i + by + n) % n : Mathf.Clamp(i + by, 0, n - 1);
-            int start = Nearest(Car.transform.position);
-            int dir = Vector3.Dot(road.points[Step(start, 1)] - road.points[Step(start, -1)], Car.transform.forward) > 0 ? 1 : -1;
+            int Step(int i, int by) => road.Clamp(i + by);
+            int start = road.Nearest(Car.transform.position);
+            int dir = Vector3.Dot(road.Points[Step(start, 1)] - road.Points[Step(start, -1)], Car.transform.forward) > 0 ? 1 : -1;
             Car.DevDriven = true;
             Car.Drive(Vector2.zero, false);
             yield return new WaitForFixedUpdate();
             yield return null;
             while (chauffeur > 0)
             {
-                int i = Nearest(Car.transform.position);
-                Vector3 t = Car.transform.InverseTransformPoint(road.points[Step(i, dir * (Car.ForwardSpeed > 15 ? 3 : 2))]);
+                int i = road.Nearest(Car.transform.position);
+                Vector3 t = Car.transform.InverseTransformPoint(road.Points[Step(i, dir * (Car.ForwardSpeed > 15 ? 3 : 2))]);
                 Car.Drive(new Vector2(Mathf.Clamp(Mathf.Atan2(t.x, t.z) * 2.4f, -1, 1), Mathf.Clamp((chauffeur - Car.ForwardSpeed) * .5f, -1, 1)), false);
                 yield return null;
             }
@@ -152,13 +150,13 @@ namespace Yol
             chauffeur = 14;
             StartCoroutine(Chauffeur());
             float t0 = Time.time, still = 0;
-            Vector3 goal = Station.Instance.transform.position;
-            while (Vector3.Distance(Car.transform.position, goal) > 24 && Time.time < t0 + 100 && still < 5)
+            var goal = Middle(SpotOf(PlaceKind.Station));
+            while (Vector3.Distance(Car.transform.position, goal.Local) > 24 && Time.time < t0 + 200 && still < 5)
             {
                 yield return null;
                 still = Car.ForwardSpeed < 1 && Time.time > t0 + 5 ? still + Time.deltaTime : 0;
             }
-            Check(Vector3.Distance(Car.transform.position, goal) <= 24, $"reached the petrol station after {Time.time - t0:0} s");
+            Check(Vector3.Distance(Car.transform.position, goal.Local) <= 24, $"reached the petrol station after {Time.time - t0:0} s");
             chauffeur = 0;
             yield return Until(() => Car.Velocity.magnitude < .3f, 9, "stopped");
             Log($"HANDLING whole trip at 50 km/h, {(tied ? "tied" : "loose")}: {string.Join(", ", goods.Select(g => $"{g.Kind} {g.Amount * 100:0}% strap {g.Bed.Strap}"))}, fuel {Car.Fuel:0.0}");
@@ -168,7 +166,7 @@ namespace Yol
 
         IEnumerator BedSteps()
         {
-            var village = GameObject.Find("Village").transform;
+            var village = Built(PlaceKind.Village).transform;
             yield return From("b_village", village.TransformPoint(new Vector3(9, 5, 15)), village.TransformPoint(new Vector3(0, 1, 0)));
             yield return From("b_truck", Car.transform.TransformPoint(new Vector3(5.5f, 2.6f, -7)), Car.transform.TransformPoint(new Vector3(0, 1.2f, -.5f)));
 
@@ -300,13 +298,15 @@ namespace Yol
             yield return Use(() => melons.Trigger.bounds.center, melons.Info.Take);
             yield return Until(() => Me.Inventory.Hands == melons, 1, "picked up from the road");
             int money = Me.Inventory.Money;
-            var home = Station.Instance.Depots[0].transform;
+            var home = Station.Instance.Depot(0).transform;
             yield return Go(home.position + (Car.transform.position - home.position).normalized * .2f + home.forward * 1.3f);
             yield return Look(() => home.position, $"Geri ver: {melons.Name}, %{melons.Amount * 100:0} sağlam, {Trade.Instance.Offer(melons, 0)} lira", true);
             yield return Shot("b_depot_home");
-            var there = Station.Instance.Depots[1].transform;
+            yield return Visit(PlaceKind.Station);
+            int other = Built(PlaceKind.Station).Number;
+            var there = Station.Instance.Depot(other).transform;
             yield return Go(there.position + there.forward * 1.3f);
-            int pay = Trade.Instance.Offer(melons, 1);
+            int pay = Trade.Instance.Offer(melons, other);
             yield return Look(() => there.position, $"Sat: {melons.Name}, %{melons.Amount * 100:0} sağlam, {pay} lira", true);
             yield return Shot("b_depot");
             yield return From("b_depot_out", there.position + there.forward * 5 + there.right * 2 + Vector3.up * 1.4f, there.position);
@@ -415,7 +415,7 @@ namespace Yol
         IEnumerator HandsTest()
         {
             yield return GetIn(0, false);
-            yield return OnRoad();
+            yield return OnDescent();
             next.Handbrake = true;
             Transform wheel = Car.SteeringWheel;
             var hands = new[] { Bone(Me, "Hand_L"), Bone(Me, "Hand_R") };
@@ -493,6 +493,7 @@ namespace Yol
             Check(dials < 2.5f, $"needles show speed, revs and fuel (off by {dials:0.0} degrees at most)");
 
             // one long braking from top gear: the box goes down through the gears, the hand goes over once
+            yield return OnDescent();
             StartCoroutine(Lap(19, 25, (_, _) => { }));
             yield return Until(() => Car.Gear == 4, 16, "in top gear");
             yield return Until(() => Car.ShiftHand <= 0, 2, "hand back on the wheel");

@@ -493,9 +493,16 @@ namespace Yol
                 SetGrip(w, forward, side);
             }
             ownRearSpeed = (Wheels[2].rpm * Wheels[2].radius + Wheels[3].rpm * Wheels[3].radius) / 2 * Mathf.PI / 30;
-            StabiliseAxle(0, 1);
-            StabiliseAxle(2, 3);
+            // What the wheels touched in the last step still lies where the world was before it moved.
+            if (moves == Origin.Moves)
+            {
+                StabiliseAxle(0, 1);
+                StabiliseAxle(2, 3);
+            }
+            moves = Origin.Moves;
         }
+
+        int moves;
 
         float RoadRpm(float speed) => speed / WheelRadius * 30 / Mathf.PI;
 
@@ -552,7 +559,8 @@ namespace Yol
         {
             var w = Wheels[i];
             grounded = w.GetGroundHit(out var hit);
-            return grounded ? (-w.transform.InverseTransformPoint(hit.point).y - w.radius) / w.suspensionDistance : 1;
+            // Just after the truck was put somewhere else the touched point is far away.
+            return grounded ? Mathf.Clamp01((-w.transform.InverseTransformPoint(hit.point).y - w.radius) / w.suspensionDistance) : 1;
         }
 
         // --- visuals (everyone) -------------------------------------------------------------

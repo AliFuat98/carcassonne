@@ -1,14 +1,10 @@
 using System;
-using System.Linq;
+using System.Collections.Generic;
 using Unity.Netcode;
 using UnityEngine;
 
 namespace Yol
 {
-    /// A settlement that trades, with the endings its name takes.
-    /// Usual: what melons, eggs and fridges usually cost there, as a share of ItemInfo.Price. Where they come from it is low.
-    public class Place { public string Name, To, At; public float[] Usual; }
-
     /// What one kind of goods costs in one place. Where they come from it is what you pay, elsewhere what you get.
     public struct Quote : INetworkSerializeByMemcpy, IEquatable<Quote>
     {
@@ -25,16 +21,6 @@ namespace Yol
     public class Trade : NetworkBehaviour
     {
         public static Trade Instance { get; private set; }
-        /// In the order of their depots.
-        public static readonly Place[] Places =
-        {
-            new() { Name = "Köy", To = "Köye", At = "Köyde", Usual = new[] { .58f, .52f, 1 } },
-            new() { Name = "Benzinlik", To = "Benzinliğe", At = "Benzinlikte", Usual = new[] { .95f, 1, .60f } },
-            new() { Name = "Kasaba", To = "Kasabaya", At = "Kasabada", Usual = new[] { 1.18f, 1.16f, .50f } },
-            new() { Name = "Çiftlik", To = "Çiftliğe", At = "Çiftlikte", Usual = new[] { .46f, .58f, 1.12f } },
-            // up a steep, rough track: pays well for everything and sells nothing
-            new() { Name = "Yayla", To = "Yaylaya", At = "Yaylada", Usual = new[] { 1.12f, 1.10f, 1.16f } }
-        };
         /// How many kinds of goods there are; the first is ItemKind.Melons.
         public const int Kinds = (int)ItemKind.Fridge - (int)ItemKind.Melons + 1;
 
@@ -62,7 +48,8 @@ namespace Yol
         public int Debt => debt.Value;
 
         // server: how the price of each quote stands to its usual one, and the push from what was bought and sold
-        float[] level, push;
+        readonly List<float> level = new(), push = new();
+        bool ready;
         float nextChange, nextLook;
 
         void Awake()
@@ -78,14 +65,9 @@ namespace Yol
         // --- what things cost (everyone) -----------------------------------------------------------------------
 
         /// These goods come from here.
-        public static bool Sells(int place, ItemKind kind)
-        {
-            foreach (var g in Station.Instance.Stock)
-                if (g.Kind == kind && g.Depot == place) return true;
-            return false;
-        }
+        public static bool Sells(int place, ItemKind kind) => place >= 0 && place < Places.All.Count && Station.Instance.Sells(Places.All[place].Kind, kind);
 
-        public Quote QuoteOf(int place, ItemKind kind) => At(place, kind) < quotes.Count ? quotes[At(place, kind)] : default;
+        public Quote QuoteOf(int place, ItemKind kind) => place >= 0 && At(place, kind) < quotes.Count ? quotes[At(place, kind)] : default;
 
         /// What a perfect one brings in this place.
         public int SellPrice(int place, ItemKind kind) => Mathf.RoundToInt(QuoteOf(place, kind).Price * (Sells(place, kind) ? Return : 1));
@@ -93,20 +75,20 @@ namespace Yol
         /// What something on a shelf costs, for this buyer.
         public int PriceOf(Item it, Player who = null) => Mathf.RoundToInt((it.Info.Goods ? QuoteOf(it.Deed.Seller, it.Kind).Price : it.Info.Cost) * Skills.By(who, Skill.Bargain, Skills.BuyAt));
 
-        static float Usual(int place, ItemKind kind) => ItemInfo.Of(kind).Price * Places[place].Usual[(int)kind - (int)ItemKind.Melons];
+        static float Usual(int place, ItemKind kind) => ItemInfo.Of(kind).Price * Places.All[place].Usual[(int)kind - (int)ItemKind.Melons];
 
         /// How today's price stands to the usual one here, 1 is the same.
         public float Compared(int place, ItemKind kind) => QuoteOf(place, kind).Price / Usual(place, kind);
 
-        /// The other place that is said to pay most for it. sure: with today's price instead of what people say.
+        /// The place one road away that is said to pay most for it; the same place when none is known. sure: with today's price instead of what people say.
         public (int place, int price) Best(int here, ItemKind kind, bool sure)
         {
             (int place, int price) best = (here, 0);
-            for (int i = 0; i < Places.Length; i++)
+            foreach (int i in Places.Beside(here))
             {
                 var q = QuoteOf(i, kind);
                 int price = Mathf.RoundToInt((sure ? q.Price : q.Heard) * (Sells(i, kind) ? Return : 1));
-                if (i != here && price > best.price) best = (i, price);
+                if (price > best.price) best = (i, price);
             }
             return best;
         }
@@ -132,19 +114,31 @@ namespace Yol
         {
             if (!IsServer) return;
             debt.Value = 0;
-            level = Enumerable.Range(0, Places.Length * Kinds).Select(_ => UnityEngine.Random.Range(.88f, 1.15f)).ToArray();
-            push = new float[level.Length];
             quotes.Clear();
-            for (int i = 0; i < level.Length; i++) quotes.Add(default);
-            Publish(true);
+            ready = true;
+            ServerGrow();
             nextChange = Time.time + ChangeSeconds;
+        }
+
+        /// Prices for the places that have become known.
+        public void ServerGrow()
+        {
+            if (!ready || level.Count == Places.All.Count * Kinds) return;
+            while (level.Count < Places.All.Count * Kinds)
+            {
+                level.Add(UnityEngine.Random.Range(.88f, 1.15f));
+                push.Add(0);
+                quotes.Add(default);
+            }
+            Publish(false);
         }
 
         void Update()
         {
             if (!IsSpawned || !IsServer) return;
+            ServerGrow();
             float keep = Mathf.Exp(-Time.deltaTime / Forget);
-            for (int i = 0; i < push.Length; i++) push[i] *= keep;
+            for (int i = 0; i < push.Count; i++) push[i] *= keep;
             if (Time.time >= nextChange)
             {
                 nextChange = Time.time + ChangeSeconds;
@@ -156,7 +150,7 @@ namespace Yol
         /// Prices wander, but are drawn back to the usual.
         public void ServerChange()
         {
-            for (int i = 0; i < level.Length; i++)
+            for (int i = 0; i < level.Count; i++)
                 level[i] = Mathf.Clamp(Mathf.Lerp(level[i], 1, .25f) + UnityEngine.Random.Range(-Change, Change), Range.x, Range.y);
             Publish(true);
         }
@@ -164,7 +158,7 @@ namespace Yol
         void Publish(bool changed)
         {
             nextLook = Time.time + 1;
-            for (int place = 0; place < Places.Length; place++)
+            for (int place = 0; place * Kinds < level.Count; place++)
                 for (int k = 0; k < Kinds; k++)
                 {
                     var kind = Good(k);
@@ -172,7 +166,7 @@ namespace Yol
                     var was = quotes[i];
                     var now = was;
                     now.Price = (ushort)Mathf.Max(1, Mathf.RoundToInt(Usual(place, kind) * level[i] * Mathf.Exp(push[i])));
-                    if (changed)
+                    if (changed || was.Price == 0)
                     {
                         now.Heard = (ushort)(Mathf.RoundToInt((was.Price > 0 ? was.Price : now.Price) / 5f) * 5);
                         float moved = was.Price > 0 ? now.Price / (float)was.Price - 1 : 0;
@@ -187,7 +181,7 @@ namespace Yol
         {
             if (lira <= 0) return;
             debt.Value += lira - buyer.ServerPay(lira);
-            CashRpc(at, .4f);
+            CashRpc(WorldPoint.Of(at), .4f);
         }
 
         /// Somebody took this from a shelf, at the price asked before it was taken.
@@ -230,10 +224,10 @@ namespace Yol
             it.NetworkObject.Despawn();
             int owed = Mathf.Min(debt.Value, pay);
             if (owed > 0) debt.Value -= owed;
-            var desk = Station.Instance.Depots[place].transform;
+            var desk = Station.Instance.Depot(place).transform;
             Vector3 table = desk.position - desk.right * .27f + desk.forward * .1f; // beside the shopkeeper's book
             seller.ServerEarn(pay - owed, table);
-            CashRpc(table, .7f);
+            CashRpc(WorldPoint.Of(table), .7f);
             if (done) DoneRpc();
         }
 
@@ -243,20 +237,20 @@ namespace Yol
         void DoneRpc() => Hud.Notify("İş bitti, emanetlerin hepsi yerine ulaştı.");
 
         [Rpc(SendTo.Everyone)]
-        void CashRpc(Vector3 at, float volume)
+        void CashRpc(WorldPoint at, float volume)
         {
-            if (Cash) AudioSource.PlayClipAtPoint(Cash, at, volume);
+            if (Cash) AudioSource.PlayClipAtPoint(Cash, at.Local, volume);
         }
 
         // --- saving --------------------------------------------------------------------------------------------------
 
-        public (float[] level, float[] push) ServerState => (level, push);
+        public (float[] level, float[] push) ServerState => (level.ToArray(), push.ToArray());
 
         public void ServerRestore(int owed, float[] levels, float[] pushes)
         {
             debt.Value = owed;
-            // A save from before there were more goods or places keeps the fresh prices.
-            if (levels != null && pushes != null && levels.Length == level.Length && pushes.Length == push.Length) (level, push) = (levels, pushes);
+            // The places have their old numbers again; those that are new keep their fresh prices.
+            for (int i = 0; levels != null && pushes != null && i < Mathf.Min(level.Count, Mathf.Min(levels.Length, pushes.Length)); i++) (level[i], push[i]) = (levels[i], pushes[i]);
             for (int i = 0; i < quotes.Count; i++) quotes[i] = default;
             Publish(true);
         }

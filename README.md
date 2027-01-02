@@ -77,7 +77,7 @@ Para kazanmanın iki yolu var:
 - Aynı maldan art arda satınca fiyatı düşer, birkaç dakikada toparlanır. Karışık yük daha çok kazandırır.
 - Benzin, yemek ve alet de paralıdır. Para yetmezse eksiği **veresiye** yazılır, yani kimse yolda kalmaz. Borç panonun altında yazar ve sonraki satıştan kendiliğinden düşer. Satılık mal yalnızca peşin alınır.
 
-Emanetin ücreti yol uzadıkça artar. Hangi yerin neye ne verdiği `Trade.cs` içindeki `Places` listesidir. Fiyatların davranışı `Trade.cs`, ilanlar `Freight.cs`, malların ve eşyaların fiyatı `Items.cs` içindedir.
+Emanetin ücreti yol uzadıkça artar. Hangi yerin neye ne verdiği `Places.cs` içindeki `Kinds` listesidir. Fiyatların davranışı `Trade.cs`, ilanlar `Freight.cs`, malların ve eşyaların fiyatı `Items.cs` içindedir.
 
 ## Ustalıklar
 
@@ -96,13 +96,18 @@ Ustalıklar oyuncunundur, yolculuğun değil: her oyuncunun kendi bilgisayarınd
 
 ## Harita
 
-Harita 1,6 km × 1,6 km. Beş yer var: köy, benzinlik, kasaba, çiftlik ve ortadaki tepelerde yayla. Ana yol yaklaşık 3 km'lik bir halkadır ve ilk dördünü birbirine bağlar. Yaylaya dar, dik ve bozuk bir dağ yolu çıkar; ortadan geçtiği için kestirmedir. Kavşaklarda yön tabelaları vardır.
+Her yeni yolculuk yeni bir haritada başlar ve haritanın sonu yoktur. Köyler, yollar, tepeler ve ağaçlar bir sayıdan (tohum) hesaplanır. Aynı sayı her bilgisayarda aynı haritayı verir, bu yüzden harita dosyası yoktur ve arkadaşlara yalnızca bu sayı gider.
 
-Zemin 200 metrelik parçalardır: yaklaşınca yüklenir, uzaklaşınca bırakılır (`Land.cs`). Uzakta tepelerin sade bir hali görünür. Yolların ve yerlerin konumu `ArtSource/land.py` içindedir; değiştirince `world.py` parçaları yeniden yazar.
+- **Yerler:** her 2 km'lik karede bir köy, benzinlik, kasaba, çiftlik ya da yayla vardır, adları da haritayla gelir. Yollar hepsini birbirine bağlar. Ana yol geniştir, yaylalara dar ve bozuk bir yol çıkar. Yol ayrımlarındaki tabelalar hangi yolun nereye gittiğini yazar.
+- **Zemin** 200 metrelik karelerdir. Siz ilerlerken arkada hesaplanır, geride kalanlar silinir (`Land.cs`).
+- **Sis** 540 metrede her şeyi kapatır, zeminin oluştuğu görünmez.
+- **Titreme olmasın diye** oyuncu ortadan 600 metre uzaklaşınca bütün dünya geri kaydırılır ve oyuncu yine ortada olur (`Origin.cs`). Bunu her bilgisayar kendisi için yapar. Bu yüzden ağdan geçen ve kaydedilen konumlar `Vector3` değil `WorldPoint` olmalıdır. Konum hatırlayan bir kod yazarsan `Origin.Moved` olayında onu da kaydır.
+
+Haritanın kuralları (yerlerin sıklığı, yolların eğimi ve kıvrımı, çukurlar) `Country.cs` içindedir. Değiştirdikten sonra `Tools/unity.sh Survey` 48 haritayı denetler ve ikisini `Logs/country_1.png` ile `Logs/country_2.png` olarak çizer.
 
 ## Kayıt
 
-Yolculuk, oyunu kuran kişinin bilgisayarında 30 saniyede bir ve çıkarken kendiliğinden kaydedilir. Ana menüde **Yolculuğa devam et** ile sürer. Para, fiyatlar, işler, kamyonun yeri, hasarı, benzini ve içindekiler saklanır. Oyuncuların cebindekiler sonraki açılışta kamyonun arkasında yerde durur. Devrilmiş kamyon yolda, tekerlerinin üstünde başlar. Küçük haritadan kalan kayıtlar köyde başlar; para ve eşyalar durur.
+Yolculuk, oyunu kuran kişinin bilgisayarında 30 saniyede bir ve çıkarken kendiliğinden kaydedilir. Ana menüde **Yolculuğa devam et** ile sürer. Para, fiyatlar, işler, kamyonun yeri, hasarı, benzini ve içindekiler saklanır. Oyuncuların cebindekiler sonraki açılışta kamyonun arkasında yerde durur. Devrilmiş kamyon yolda, tekerlerinin üstünde başlar. Haritanın yalnızca tohumu saklanır. Eski, sabit haritadan kalan kayıtlar yeni bir haritada, köyde başlar; para ve eşyalar durur.
 
 Dosya: `%USERPROFILE%\AppData\LocalLow\DefaultCompany\Foodish\yolculuk.json` (Unity'deki şirket ve ürün adı değişirse klasör de değişir). **Yeni yolculuk** eskisini silmez, `yolculuk_eski.json` adıyla kenara koyar.
 
@@ -149,7 +154,7 @@ Tuşların listesi Esc menüsündedir. Oradaki **Kamera hareketi** ayarı baş h
 ## Hayatta kalmak
 
 - **Tokluk ve su** ekranda iki küçük resimdir: but ve damla. Azaldıkça yukarıdan boşalır, azalınca belirginleşir. Tuvalet kâğıdı resmi yalnızca sıkışınca çıkar.
-- **Tokluk ve su** azalır. Biri biterse bayılırsın. Arkadaşın **ilk yardım çantasıyla** 90 saniye içinde kaldırabilir. Kimse gelmezse ölürsün: eşyaların olduğun yerde kalır, benzinlikte uyanırsın. Ayakta kimse yoksa bu 8 saniye sürer.
+- **Tokluk ve su** azalır. Biri biterse bayılırsın. Arkadaşın **ilk yardım çantasıyla** 90 saniye içinde kaldırabilir. Kimse gelmezse ölürsün: eşyaların olduğun yerde kalır, kamyonun yanında uyanırsın. Ayakta kimse yoksa bu 8 saniye sürer.
 - **Tuvalet** yedikçe ve içtikçe dolar. Benzinlikteki WC'yi ya da bir çalıyı kullan. Çalıda tuvalet kâğıdın yoksa veya altına kaçırırsan kötü kokarsın; çeşmede yıkanırsın.
 - **Eşya:** 2 cebin var. Sırt çantası 4 yer daha açar, bırakılınca içindekiler onunla kalır.
 - **Benzin:** bidonu alet dolabından al, soldaki depo kapağında E'yi basılı tut. Boş bidonu benzinlikteki pompada doldur.
@@ -190,7 +195,12 @@ Modellerin rengi köşe renklerindedir; açık-koyu geçişi, kenar parlaması v
 | `CameraFeel.cs` | arabadayken baş hareketi, sarsıntı, hızla genişleyen görüş |
 | `Atmosphere.cs` | vadideki pusun rengi ve yüksekliği |
 | `Options.cs` | oyuncunun ses ve kamera ayarı |
-| `Land.cs` | haritanın parçaları: yükleme, bırakma, ağaçlar, çim |
+| `Country.cs` | haritanın planı: tohumdan yerler, adları, yollar, çukurlar |
+| `Land.cs`, `LandJobs.cs` | zeminin kareleri: arkada hesaplamak, koymak, silmek; ağaçlar, çim |
+| `Origin.cs` | dünyayı ortaya geri kaydırmak; her bilgisayarda aynı olan konum (`WorldPoint`) |
+| `Places.cs` | yaklaşılan yerler, numaraları ve fiyat huyları |
+| `Settlement.cs`, `Signpost.cs` | bir yerin binaları ve tezgâhları; yön tabelaları |
+| `PlayerSync.cs` | yürüyen oyuncunun yerini ötekilere aktarır |
 | `RoadPath.cs` | yolların ve su birikintilerinin yeri, zeminin ne kadar gevşek olduğu |
 | `CarSync.cs` | arabanın hareketini, pedalları ve motor devrini yolculara akıcı biçimde aktarır |
 | `Item.cs`, `Items.cs` | eşyanın nerede olduğu, düşmesi; eşya türleri ve değerleri |
@@ -237,11 +247,11 @@ Karakterin paytak yürüyüşü `PlayerBody.cs` içindeki **Tip**, **Shift** ve 
 
 Sesleri `ArtSource/sounds.py` aynı şekilde üretir. Gerçek kayıt kullanmak için `Art/Sounds` içindeki WAV dosyasını değiştir; motor kaydının devrini `GameBuilder.cs` içindeki `CarSounds` satırına yaz.
 
-Yolun çukurları, tümsekleri ve suları `ArtSource/land.py` içindedir.
+Yolun çukurları, tümsekleri ve suları `Country.cs` içindeki `Dress` bölümündedir.
 
 ## Test
 
 `Tools/unity.sh BuildTest`, ardından `Tools/playtest.sh <klasör>` (4 kişi) veya `Tools/playtest.sh <klasör> solo`.
-`drive` sürüşü ölçer: vites, tutunma, kayma, ses. `road` bozuk yolu, kamera hareketini ve iki kişiyle çarpmayı dener. `feel` marşı, dolu arabayı ve sanal bir gamepad'i dener. `car` koltuklardan görüşü, alet dolabını, teker değişimini ve motor tamirini dener. `bed` yüklemeyi, tutmayı, bağlamayı, üç hızda yükün halini ve başka bilgisayardaki birinin tutmasını dener. `hands` bunun kısasıdır: şoförün elleri, vites, gösterge paneli, sallanan süsler, sırtta buzdolabı ve yer seçmek. `trade` fiyatları, alışverişi, emanet işleri, kaydı ve aynı anda iki kişinin alışverişini dener. `land` beş yeri çeker, haritanın parçalarının zamanında gelip gelmediğini ölçer ve yaylaya iki yandan yüklü çıkar. `goods` eşyaları, benzinliği ve yakıtı, `rescue` iki kişiyle bayılma ve yardımlaşmayı dener.
+`drive` sürüşü ölçer: vites, tutunma, kayma, ses. `road` bozuk yolu, kamera hareketini ve iki kişiyle çarpmayı dener. `feel` marşı, dolu arabayı ve sanal bir gamepad'i dener. `car` koltuklardan görüşü, alet dolabını, teker değişimini ve motor tamirini dener. `bed` yüklemeyi, tutmayı, bağlamayı, üç hızda yükün halini ve başka bilgisayardaki birinin tutmasını dener. `hands` bunun kısasıdır: şoförün elleri, vites, gösterge paneli, sallanan süsler, sırtta buzdolabı ve yer seçmek. `trade` fiyatları, alışverişi, emanet işleri, kaydı ve aynı anda iki kişinin alışverişini dener. `land` her tür yeri çeker, dünya kayarken sarsıntı olup olmadığını ölçer, yaylaya yüklü çıkıp iner, uzakta kaydedip sürdürür ve kilometrelerce ayrı iki oyuncuyu dener. `flight` saatte 150 km ile kilometrelerce gider ve zeminin zamanında gelip gelmediğini ölçer; tek başına çalıştır. Testler hep aynı haritada oynar; başka harita için komutun önüne `SEED=7` yaz. `goods` eşyaları, benzinliği ve yakıtı, `rescue` iki kişiyle bayılma ve yardımlaşmayı dener.
 `walk` karakterin yürüyüşünü çeker ve görüşün ne kadar sallandığını ölçer. `bench` altı sabit görüntüde bir karenin maliyetini, `sweep` grafik ayarlarının tek tek etkisini ölçer; bu ikisini tek başına çalıştır.
 `steam` aynı 4 kişilik testi Steam soketleriyle yapar, `steamroom` gerçek bir Steam odası açıp kapatır (ikisi için Steam açık olmalı).

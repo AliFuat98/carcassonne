@@ -15,7 +15,8 @@ namespace Yol
         public byte Index;
         public bool Settled;
         public ulong Holder;
-        public Vector3 Position, Velocity;
+        public WorldPoint Position;
+        public Vector3 Velocity;
         public Quaternion Rotation;
 
         public void NetworkSerialize<T>(BufferSerializer<T> s) where T : IReaderWriter
@@ -34,20 +35,20 @@ namespace Yol
         }
 
         public bool Equals(ItemPlace o) => Where == o.Where && Index == o.Index && Settled == o.Settled && Holder == o.Holder
-            && Position == o.Position && Velocity == o.Velocity && Rotation == o.Rotation;
+            && Position.Equals(o.Position) && Velocity == o.Velocity && Rotation == o.Rotation;
     }
 
     /// Whose it is. Small things only ever have a seller.
     [Serializable]
     public struct Deed : INetworkSerializeByMemcpy, IEquatable<Deed>
     {
-        public const byte Nobody = 255;
+        public const ushort Nobody = ushort.MaxValue;
         /// The place on whose shelf it still lies, or Nobody.
-        public byte Seller;
+        public ushort Seller;
         /// The place goods come from.
-        public byte Origin;
+        public ushort Origin;
         /// Freight: the job it belongs to, else 0.
-        public byte Job;
+        public ushort Job;
         /// What the crew gave for it, lira.
         public ushort Paid;
 
@@ -193,7 +194,7 @@ namespace Yol
             it.startAmount = amount;
             it.startDeed = deed ?? Deed.None;
             it.startKind = kind;
-            it.startPlace = new ItemPlace { Settled = true, Position = position, Rotation = rotation };
+            it.startPlace = new ItemPlace { Settled = true, Position = WorldPoint.Of(position), Rotation = rotation };
             it.NetworkObject.Spawn(true);
             return it;
         }
@@ -207,7 +208,7 @@ namespace Yol
         public void ServerDrop(Vector3 position, Quaternion rotation, Vector3 velocity)
         {
             Untouched = false;
-            place.Value = new ItemPlace { Position = position, Rotation = rotation, Velocity = velocity };
+            place.Value = new ItemPlace { Position = WorldPoint.Of(position), Rotation = rotation, Velocity = velocity };
         }
 
         /// On the truck's bed; CarCargo moves it from here on.
@@ -246,7 +247,7 @@ namespace Yol
             // Still rolling after all this time, or fell out of the world: put it on the ground.
             if ((lost || still < .25f) && Physics.Raycast(new Vector3(at.x, lost ? 400 : at.y + 1, at.z), Vector3.down, out var hit, 800, 1, QueryTriggerInteraction.Ignore))
                 at = hit.point;
-            place.Value = new ItemPlace { Settled = true, Position = at, Rotation = transform.rotation };
+            place.Value = new ItemPlace { Settled = true, Position = WorldPoint.Of(at), Rotation = transform.rotation };
         }
 
         // --- everyone ---------------------------------------------------------------------------------
@@ -266,7 +267,7 @@ namespace Yol
             place.OnValueChanged += Moved;
             All.Add(this);
             var p = place.Value;
-            transform.SetPositionAndRotation(p.Position, p.Rotation);
+            transform.SetPositionAndRotation(p.Position.Local, p.Rotation);
             Apply(p);
         }
 
@@ -279,8 +280,8 @@ namespace Yol
                 // Both: an interpolated body would otherwise pull the item back to where it was last seen,
                 // which for something hidden in a car is where its owner got in.
                 Body.interpolation = RigidbodyInterpolation.None;
-                transform.SetPositionAndRotation(now.Position, now.Rotation);
-                Body.position = now.Position;
+                transform.SetPositionAndRotation(now.Position.Local, now.Rotation);
+                Body.position = now.Position.Local;
                 Body.rotation = now.Rotation;
             }
             Apply(now);
@@ -315,8 +316,10 @@ namespace Yol
                     Show(true);
                     if (!p.Settled) return;
                     float k = 1 - Mathf.Exp(-12 * Time.deltaTime);
-                    if ((transform.position - p.Position).sqrMagnitude > 1e-6f || Quaternion.Angle(transform.rotation, p.Rotation) > .1f)
-                        transform.SetPositionAndRotation(Vector3.Lerp(transform.position, p.Position, k), Quaternion.Slerp(transform.rotation, p.Rotation, k));
+                    Vector3 lies = p.Position.Local;
+                    if ((transform.position - lies).sqrMagnitude > 9) k = 1;
+                    if ((transform.position - lies).sqrMagnitude > 1e-6f || Quaternion.Angle(transform.rotation, p.Rotation) > .1f)
+                        transform.SetPositionAndRotation(Vector3.Lerp(transform.position, lies, k), Quaternion.Slerp(transform.rotation, p.Rotation, k));
                     return;
                 case ItemWhere.OnCar:
                     if (Car is not { } trunk) break;

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Unity.Netcode;
-using Unity.Netcode.Components;
 using UnityEngine;
 
 namespace Yol
@@ -50,6 +49,8 @@ namespace Yol
 
         readonly NetworkVariable<SeatRef> seat = new(SeatRef.None);
         readonly NetworkVariable<byte> slot = new();
+        /// Where the server put this player at the start.
+        readonly NetworkVariable<WorldPoint> start = new();
         readonly NetworkVariable<Vector2> look = new(default, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
 
         /// The truck, while sitting in its cab. And while standing on its bed. And either.
@@ -92,7 +93,7 @@ namespace Yol
         float dropped;          // fastest fall since the feet left the ground
         float work, worked;
         Interactable workTarget;
-        Vector3? wakePoint;
+        WorldPoint? wakePoint;
         Vector3 seatedEye;      // in the car's space, before the head sways
         bool doorsOffered = true, arrived;
         Quaternion lying = Quaternion.identity;
@@ -131,7 +132,13 @@ namespace Yol
         public override void OnNetworkSpawn()
         {
             All.Add(this);
-            if (IsServer) slot.Value = (byte)GameSession.Instance.SlotOf(OwnerClientId);
+            if (IsServer)
+            {
+                slot.Value = (byte)GameSession.Instance.SlotOf(OwnerClientId);
+                start.Value = WorldPoint.Of(transform.position);
+            }
+            else transform.position = start.Value.Local; // the host counts from another middle
+            Origin.Moved += Shifted;
             slot.OnValueChanged += (_, v) => Body.SetColor(v);
             Body.SetColor(slot.Value);
             Body.SetOwnerView(IsOwner);
@@ -141,14 +148,26 @@ namespace Yol
             Local = this;
             yaw = transform.eulerAngles.y;
             cam = Camera.main;
+            Land.Instance.Hold(transform.position, 40);
             // Glide from the title view into the player's eyes.
+            if ((cam.transform.position - transform.position).sqrMagnitude > 60 * 60) cam.transform.SetPositionAndRotation(transform.position + transform.rotation * new Vector3(0, 2.6f, -4), transform.rotation);
             StartCameraBlend(null);
         }
 
         public override void OnNetworkDespawn()
         {
             All.Remove(this);
+            Origin.Moved -= Shifted;
             if (Local == this) Local = null;
+        }
+
+        /// The whole world has been moved back to the middle: so have the points remembered here.
+        void Shifted(Vector3 by)
+        {
+            lastPos += by;
+            outTo += by;
+            if (!camFrame) camFromPos += by;
+            Body.Shifted(by);
         }
 
         // --- requests: owner -> server -------------------------------------------------------------
@@ -190,15 +209,15 @@ namespace Yol
         void DeliverRpc(int depot)
         {
             var it = Inventory.Hands;
-            if (Down || Ride || !it || depot < 0 || depot >= Station.Instance.Depots.Length) return;
-            if (Vector3.Distance(transform.position + Vector3.up, Station.Instance.Depots[depot].transform.position) < ServerReach) Trade.Instance.ServerHandIn(it, depot, Inventory);
+            if (Down || Ride || !it || Station.Instance.Depot(depot) is not { } desk || !desk) return;
+            if (Vector3.Distance(transform.position + Vector3.up, desk.transform.position) < ServerReach) Trade.Instance.ServerHandIn(it, depot, Inventory);
         }
 
         /// Take the job on a notice, or give it up. The id is that of the job the player was reading about.
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
-        void JobRpc(int notice, byte id, bool take)
+        void JobRpc(int notice, ushort id, bool take)
         {
-            if (Down || Ride || notice < 0 || notice >= Station.Instance.Jobs.Length || Vector3.Distance(transform.position + Vector3.up, Station.Instance.Jobs[notice].transform.position) > ServerReach) return;
+            if (Down || Ride || Station.Instance.Notice(notice) is not { } paper || !paper || Vector3.Distance(transform.position + Vector3.up, paper.transform.position) > ServerReach) return;
             if (take) Freight.Instance.ServerTake(notice, id);
             else Freight.Instance.ServerGiveUp(notice, id);
         }
@@ -263,10 +282,10 @@ namespace Yol
 
         /// Wake up somewhere else after nobody came to help.
         [Rpc(SendTo.Owner)]
-        public void WakeRpc(Vector3 point)
+        public void WakeRpc(WorldPoint point)
         {
             wakePoint = point;
-            Hud.Notify("Kimse yetişemedi. Benzinlikte uyandın, eşyaların bayıldığın yerde kaldı.");
+            Hud.Notify("Kimse yetişemedi. Kamyonun yanında uyandın, eşyaların bayıldığın yerde kaldı.");
         }
 
         [Rpc(SendTo.Everyone)]
@@ -289,8 +308,8 @@ namespace Yol
             {
                 wakePoint = null;
                 outOf = null;
-                Teleport(wake);
-                GetComponent<NetworkTransform>().Teleport(wake, transform.rotation, transform.localScale);
+                Teleport(wake.Local);
+                GetComponent<PlayerSync>().Jump();
                 camBlend = 1;
             }
             var f = GameInput.Read(Car && SeatIndex == 0);
@@ -362,7 +381,7 @@ namespace Yol
             }
             cc.Move((planar + Vector3.up * fall) * dt);
             PushOutOfCars();
-            if (transform.position.y < -40) Teleport(GameSession.SpawnPoint(Slot));
+            if (transform.position.y < -40) Teleport(GameSession.BesideTruck(Slot));
         }
 
         const float Grab = .65f, ArmsReach = 1.25f; // metres to the bed, and how far above the feet the hands get hold
@@ -774,7 +793,7 @@ namespace Yol
                         return true;
                     }
                     usable = Freight.Instance.RoomFor(it.Index);
-                    text = usable ? $"İşi al: {Trade.Places[job.To].To} {job.Count} {ItemInfo.Of(job.Kind).Name.ToLower(ItemInfo.Turkish)}, {job.Count * job.Fee} lira" : "Önce yükleme yerindeki malları al";
+                    text = usable ? $"İşi al: {Places.All[job.To].To} {job.Count} {ItemInfo.Of(job.Kind).Name.ToLower(ItemInfo.Turkish)}, {job.Count * job.Fee} lira" : "Önce yükleme yerindeki malları al";
                     return true;
                 case InteractKind.Trunk:
                     var load = Inventory.Held;
@@ -859,7 +878,7 @@ namespace Yol
         /// What the money in the pockets does not cover is written down as a debt.
         string Slate(int price) => price > Inventory.Money ? " (veresiye)" : "";
 
-        static string Destination(Item freight) => Freight.Instance.Find(freight.Deed.Job, out var job, out _) ? Trade.Places[job.To].To : "sahibine";
+        static string Destination(Item freight) => Freight.Instance.Find(freight.Deed.Job, out var job, out _) ? Places.All[job.To].To : "sahibine";
 
         /// Jack under the car, wheel off, wheel on. Silent on a good wheel nobody is working on.
         bool DescribeWheel(Car car, int i, Item hands, out string text, out bool usable, out float seconds)
@@ -1144,7 +1163,7 @@ namespace Yol
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         /// Playtest hook: jump somewhere on foot.
-        public void DevMove(Vector3 p) => wakePoint = p;
+        public void DevMove(Vector3 p) => wakePoint = WorldPoint.Of(p);
 
         public byte PutTurn => putTurn;
 

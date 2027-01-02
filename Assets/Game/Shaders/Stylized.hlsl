@@ -83,8 +83,11 @@ Varyings StylizedVertex(Attributes v)
     o.ambient.rgb = SampleSH(normal);
     o.use = v.use;
 
-    o.color.a = ComputeFogFactor(o.positionCS.z);
+    // Around the eyes, not along the view: nothing may come out of the fog by turning the head. Thin nearby, then quickly thick.
     float away = distance(o.positionWS, _WorldSpaceCameraPos);
+    float clear = saturate(away * unity_FogParams.z + unity_FogParams.w);
+    clear *= 2 - clear;
+    o.color.a = clear * clear;
     o.ambient.a = saturate((_MistShape.x - o.positionWS.y) * _MistShape.y) * saturate(away * _MistShape.z) * _MistShape.w;
     return o;
 }
@@ -147,8 +150,8 @@ half3 Shade(Varyings i, Surface s)
     color += ambient * (edge2 * edge2 * up * _Rim.rgb + (tint * up + edge2 * edge2 * 0.35h) * gloss);
     color += s.color * _Glow.rgb * i.normalWS.w;
 
-    color = MixFog(color, i.color.a);
-    return lerp(max(color, 0), _MistColor.rgb, saturate(i.ambient.a));
+    color = lerp(max(color, 0), _MistColor.rgb, saturate(i.ambient.a));
+    return lerp(unity_FogColor.rgb, color, saturate(i.color.a));
 }
 
 half4 StylizedFragment(Varyings i) : SV_Target

@@ -252,7 +252,7 @@ namespace Yol
             if (n.Down)
             {
                 bool help = Player.All.Exists(p => !p.Down);
-                downText.text = (help ? "Bir arkadaşın seni ilk yardım çantasıyla kaldırabilir." : "Yardım edecek kimse yok.") + $"\n{Mathf.CeilToInt(n.SecondsLeft)} saniye sonra benzinlikte uyanacaksın.";
+                downText.text = (help ? "Bir arkadaşın seni ilk yardım çantasıyla kaldırabilir." : "Yardım edecek kimse yok.") + $"\n{Mathf.CeilToInt(n.SecondsLeft)} saniye sonra kamyonun yanında uyanacaksın.";
             }
             float weak = n.Down ? 1 : Mathf.Clamp01(1 - Mathf.Min(n.Food, n.Water) / 18);
             if (vignette) vignette.intensity.value = Mathf.Lerp(.2f, .58f, weak * (n.Down ? 1 : .85f + .15f * Mathf.Sin(Time.time * 3)));

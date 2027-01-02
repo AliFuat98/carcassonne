@@ -206,6 +206,9 @@ namespace Yol
             position = chest.T.position + rotation * new Vector3(0, -.245f, -.255f);
         }
 
+        /// The whole world has been moved.
+        public void Shifted(Vector3 by) => hipsBefore += by;
+
         /// Eye position in world space for the given look pitch. Leans forward slightly when looking
         /// down so the view clears the chest.
         public Vector3 Eye(float yaw, float pitch)

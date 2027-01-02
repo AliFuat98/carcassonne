@@ -15,7 +15,8 @@ namespace Yol
         struct State : INetworkSerializeByMemcpy
         {
             public double Time;
-            public Vector3 Position, Velocity, Spin;
+            public WorldPoint Position;
+            public Vector3 Velocity, Spin;
             public Quaternion Rotation;
             public Vector3 Controls;
             public float Rpm, RearSpeed;
@@ -63,7 +64,7 @@ namespace Yol
             if (!IsSpawned || !IsOwner || ++step % StepsPerPacket != 0) return;
             StateRpc(new State
             {
-                Time = Time.fixedTimeAsDouble, Position = body.position, Rotation = body.rotation,
+                Time = Time.fixedTimeAsDouble, Position = WorldPoint.Of(body.position), Rotation = body.rotation,
                 Velocity = body.linearVelocity, Spin = body.angularVelocity,
                 Controls = car.Controls, Rpm = car.Rpm, RearSpeed = car.RearSpeed, Motor = car.Motor, Gear = (sbyte)car.Gear
             });
@@ -104,7 +105,7 @@ namespace Yol
             {
                 State b = buffer[1];
                 float h = (float)(b.Time - a.Time), u = (float)((t - a.Time) / h), u2 = u * u, u3 = u2 * u;
-                p = (2 * u3 - 3 * u2 + 1) * a.Position + (u3 - 2 * u2 + u) * h * a.Velocity + (3 * u2 - 2 * u3) * b.Position + (u3 - u2) * h * b.Velocity;
+                p = (2 * u3 - 3 * u2 + 1) * a.Position.Local + (u3 - 2 * u2 + u) * h * a.Velocity + (3 * u2 - 2 * u3) * b.Position.Local + (u3 - u2) * h * b.Velocity;
                 r = Quaternion.Slerp(a.Rotation, b.Rotation, u);
                 Velocity = Vector3.Lerp(a.Velocity, b.Velocity, u);
                 Spin = Vector3.Lerp(a.Spin, b.Spin, u);
@@ -138,7 +139,7 @@ namespace Yol
             RearSpeed = s.RearSpeed;
             Motor = s.Motor;
             Gear = s.Gear;
-            return (s.Position + s.Velocity * dt, Quaternion.Euler(s.Spin * (Mathf.Rad2Deg * dt)) * s.Rotation);
+            return (s.Position.Local + s.Velocity * dt, Quaternion.Euler(s.Spin * (Mathf.Rad2Deg * dt)) * s.Rotation);
         }
     }
 }

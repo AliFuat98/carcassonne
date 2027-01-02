@@ -111,7 +111,7 @@ namespace Yol
             ServerChanged();
         }
 
-        /// Nobody came in time: wake up at the station with empty hands.
+        /// Nobody came in time: wake up beside the truck with empty hands.
         void ServerDie()
         {
             player.Inventory.ServerDropAll();
@@ -120,7 +120,7 @@ namespace Yol
             smelly.Value = false;
             down.Value = false;
             ServerChanged();
-            player.WakeRpc(Station.Instance.RestPoint(player.Slot));
+            player.WakeRpc(WorldPoint.Of(GameSession.BesideTruck(player.Slot)));
         }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD

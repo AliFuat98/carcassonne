@@ -26,8 +26,11 @@ namespace Yol
             var a = Environment.GetCommandLineArgs();
             int i = Array.IndexOf(a, "-autotest");
             if (i < 0) return;
-            SaveGame.On = a[i + 1] == "journey";
+            SaveGame.On = a[i + 1] is "journey" or "landsave";
             SaveGame.Folder = a[Array.IndexOf(a, "-out") + 1];
+            int seed = Array.IndexOf(a, "-seed");
+            // whoever joins has another country behind the title
+            SaveGame.TestSeed = (seed < 0 ? Seed : int.Parse(a[seed + 1])) + (a[i + 1].EndsWith("join") ? 1 : 0);
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -153,8 +156,8 @@ namespace Yol
         {
             get
             {
-                var road = RoadPath.Instance;
-                int i = road.Nearest(Station.Instance.Depots[0].transform.position) + 4;
+                var road = Main;
+                int i = road.Nearest(Middle(SpotOf(PlaceKind.Village)).Local) + 4;
                 Vector3 d = road.Points[i + 1] - road.Points[i];
                 return (road.Points[i], Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg);
             }
@@ -247,14 +250,14 @@ namespace Yol
 
         IEnumerator DriveRoad(float seconds, float cruise)
         {
-            var road = FindFirstObjectByType<RoadPath>();
-            int n = road.Points.Length, start = road.Nearest(Car.transform.position);
-            int dir = Vector3.Dot(road.Points[(start + 1) % n] - road.Points[start], Car.transform.forward) > 0 ? 1 : -1;
+            var road = Main;
+            int start = road.Nearest(Car.transform.position);
+            int dir = Vector3.Dot(road.Points[road.Clamp(start + 1)] - road.Points[road.Clamp(start - 1)], Car.transform.forward) > 0 ? 1 : -1;
             float end = Time.realtimeSinceStartup + seconds, top = 0, off = 0, tilt = 0;
             while (Time.realtimeSinceStartup < end)
             {
                 int i = road.Nearest(Car.transform.position);
-                Vector3 t = Car.transform.InverseTransformPoint(road.Points[(i + dir * 2 + n) % n]);
+                Vector3 t = Car.transform.InverseTransformPoint(road.Points[road.Clamp(i + dir * 2)]);
                 float v = Car.ForwardSpeed;
                 next.Move = new Vector2(Mathf.Clamp(Mathf.Atan2(t.x, t.z) * 2.4f, -1, 1), Mathf.Clamp((cruise - v) * .5f, -1, 1));
                 top = Mathf.Max(top, v);
@@ -279,7 +282,7 @@ namespace Yol
         {
             float end = Time.realtimeSinceStartup + seconds, worst = 0, jerk = 0;
             int frames = 0, stalls = 0;
-            Vector3 last = Car.transform.position;
+            var last = WorldPoint.Of(Car.transform.position);
             float lastV = -1;
             while (Time.realtimeSinceStartup < end)
             {
@@ -287,10 +290,10 @@ namespace Yol
                 if (Me.SeatIndex < 0) { Check(false, "stayed in the seat"); yield break; }
                 Vector3 l = Car.transform.InverseTransformPoint(Me.transform.position);
                 worst = Mathf.Max(worst, Me.Bed ? Vector3.Distance(l, Me.Rider.Feet + Vector3.up * CarCargo.Floor) : Vector3.Distance(Car.transform.InverseTransformPoint(Me.transform.TransformPoint(Me.Body.HipsBind)), Car.SeatAnchors[Me.SeatIndex].localPosition));
-                float v = Vector3.Distance(last, Car.transform.position) / Time.deltaTime;
+                float v = Went(last, WorldPoint.Of(Car.transform.position)) / Time.deltaTime;
                 if (lastV > 4) { jerk += Mathf.Abs(v - lastV) / lastV; frames++; if (v < lastV * .3f) stalls++; }
                 lastV = v;
-                last = Car.transform.position;
+                last = WorldPoint.Of(Car.transform.position);
             }
             Check(worst < .02f, $"locked to the truck (max drift {worst * 1000:0.0} mm)");
             Check(frames > 0 && jerk / frames < .03f && stalls < frames * .02f, $"smooth ride ({(Car.IsOwner ? "own physics" : "synced")}): {jerk / Mathf.Max(1, frames) * 100:0.0}% speed change per frame, {stalls}/{frames} stalls");
@@ -334,7 +337,7 @@ namespace Yol
             yield return Until(() => Me && Player.All.Count == 4, 40, "four players connected");
             int me = Me.Slot;
             Check(Player.All.Select(p => p.Slot).Distinct().Count() == 4, "unique slots");
-            Check(Vector3.Distance(Me.transform.position, GameSession.SpawnPoint(me)) < 1, "spawned at own point");
+            Check(Vector3.Distance(Me.transform.position, Car.transform.position) < 5 && Player.All.All(p => p == Me || Vector3.Distance(p.transform.position, Me.transform.position) > .6f), "spawned beside the truck, each at a place of their own");
             yield return new WaitForSeconds(1.2f);
             Log($"car at {Car.transform.position} ride height {Car.WheelMeshes[0].localPosition.y:0.000}");
             yield return Shot($"s{me}_0_spawn");
@@ -466,7 +469,7 @@ namespace Yol
         }
 
         Vector3 Spot(InteractKind kind) => FindObjectsByType<Interactable>(FindObjectsSortMode.None).Where(i => i.Kind == kind)
-            .OrderBy(i => Vector3.Distance(i.transform.position, Station.Instance.transform.position)).First().GetComponent<Collider>().bounds.center;
+            .OrderBy(i => Vector3.Distance(i.transform.position, Me.transform.position)).First().GetComponent<Collider>().bounds.center;
 
         IEnumerator From(string name, Vector3 eye, Vector3 at)
         {
@@ -538,7 +541,8 @@ namespace Yol
             Check(bag.Find(ItemKind.FirstAid) && bag.Find(ItemKind.Paper), "contents are back");
 
             // station
-            Transform st = Station.Instance.transform;
+            yield return Bring(PlaceKind.Station);
+            Transform st = Built(PlaceKind.Station).transform;
             yield return From("st_road", st.TransformPoint(new Vector3(15, 3.2f, 15)), st.TransformPoint(new Vector3(0, 1.6f, -1)));
             yield return From("st_shop", st.TransformPoint(new Vector3(.2f, 1.7f, -4.5f)), st.TransformPoint(new Vector3(3.2f, .9f, -8.6f)));
             yield return Go(st.TransformPoint(new Vector3(7.2f, 0, -5.6f)));
@@ -615,7 +619,7 @@ namespace Yol
             Vector3 window = Car.transform.position;
             next.Drop = true;
             yield return Until(() => bottle.Place.Where == ItemWhere.Ground && bottle.Place.Settled, 12, "thrown out of the window and at rest");
-            Check(Vector3.Distance(bottle.transform.position, window) < 25 && Vector3.Distance(bottle.Place.Position, window) > 1, $"it lies along the road, {Vector3.Distance(bottle.transform.position, window):0} m on");
+            Check(Vector3.Distance(bottle.transform.position, window) < 25 && Vector3.Distance(bottle.Place.Position.Local, window) > 1, $"it lies along the road, {Vector3.Distance(bottle.transform.position, window):0} m on");
             next.Move = Vector2.down;
             yield return Until(() => Mathf.Abs(Car.ForwardSpeed) < .5f, 8, "stopped");
             next.Move = Vector2.zero;
@@ -638,7 +642,7 @@ namespace Yol
             yield return new WaitForSeconds(1.2f);
             yield return Shot("d_seat");
             yield return Until(() => !Me.Down, 12, "woke up");
-            yield return Until(() => !Me.Car && Vector3.Distance(Me.transform.position, Station.Instance.RestPoint(0)) < 1.5f, 3, "at the station");
+            yield return Until(() => !Me.Car && Vector3.Distance(Me.transform.position, Car.transform.position) < 7, 3, "beside the truck");
             Check(!bag.Bag && !bag.Held && Me.Needs.Food > 60, "without belongings, rested");
             yield return Until(() => worn.Place.Settled, 10, "belongings lie where it happened");
             Check(Vector3.Distance(worn.transform.position, Car.transform.position) < 8, $"beside the car (bag {worn.transform.position} car {Car.transform.position}, {Car.transform.InverseTransformPoint(worn.transform.position)}, car moves {Car.Velocity.magnitude:0.0} m/s)");
@@ -683,7 +687,7 @@ namespace Yol
                 yield return new WaitForSeconds(1);
                 Check(Item.All.All(i => i.Place.Where == ItemWhere.Ground || i.Place.Where == ItemWhere.OnCar || Player.ById(i.Place.Holder) || i.Place.Where == ItemWhere.InBag), "nothing left with them");
                 Check(Item.All.Any(i => i.Kind == ItemKind.Sandwich && !i.Untouched && i.Place.Where == ItemWhere.Ground), "their sandwich is on the ground");
-                yield return Until(() => !Me.Down, 12, "alone: woke up at the station");
+                yield return Until(() => !Me.Down, 12, "alone: woke up");
                 yield break;
             }
             var pal = Player.All.First(p => p != Me);
@@ -753,8 +757,8 @@ namespace Yol
                 yield return Until(() => Me, 6, $"join {i}");
                 if (!Me) yield break;
                 yield return new WaitForSeconds(UnityEngine.Random.Range(.1f, .5f));
-                float d = Vector3.Distance(Me.transform.position, GameSession.SpawnPoint(Me.Slot));
-                Check(d < 1 && Player.All.Select(p => p.Slot).Distinct().Count() == Player.All.Count, $"spawn {i} at own point ({d:0.0} m off, slot {Me.Slot})");
+                float d = Vector3.Distance(Me.transform.position, Car.transform.position);
+                Check(d < 5 && Player.All.Select(p => p.Slot).Distinct().Count() == Player.All.Count, $"spawn {i} beside the truck ({d:0.0} m away, slot {Me.Slot})");
                 GameSession.Instance.Leave();
                 yield return Until(() => !Me, 5, "left");
                 yield return new WaitForSeconds(.6f);
@@ -839,6 +843,7 @@ namespace Yol
             next.Handbrake = false;
             Land.Instance.Hold(at, 60);
             Physics.Raycast(at + Vector3.up * 40, Vector3.down, out var hit, 80, 1, QueryTriggerInteraction.Ignore);
+            if (!hit.collider || !hit.collider.name.StartsWith("Ground")) Log($"HANDLING the truck is put on {(hit.collider ? hit.collider.name : "nothing")}");
             var rb = CarBody;
             rb.position = hit.point + Vector3.up * .08f;
             rb.rotation = Quaternion.FromToRotation(Vector3.up, hit.normal) * Quaternion.Euler(0, yaw, 0);
@@ -875,20 +880,20 @@ namespace Yol
         /// Follows the road at a speed and reports how it went.
         IEnumerator Lap(float cruise, float seconds, Action<float, float> result, bool log = false)
         {
-            var road = RoadPath.Instance;
-            int n = road.Points.Length, start = road.Nearest(Car.transform.position);
-            int dir = Vector3.Dot(road.Points[(start + 1) % n] - road.Points[start], Car.transform.forward) > 0 ? 1 : -1;
+            var road = Main;
+            int start = road.Nearest(Car.transform.position);
+            int dir = Vector3.Dot(road.Points[road.Clamp(start + 1)] - road.Points[road.Clamp(start - 1)], Car.transform.forward) > 0 ? 1 : -1;
             float t0 = Time.time, slide = 0, loose = 0, top = 0, slowest = 0;
             int gear = Car.Engine.Gear, frames = 0;
             var passed = new System.Collections.Generic.HashSet<int>();
             while (Time.time < t0 + seconds && lapStop < t0)
             {
                 int i = road.Nearest(Car.transform.position), ahead = Car.ForwardSpeed > 15 ? 3 : 2;
-                Vector3 t = Car.transform.InverseTransformPoint(road.Points[(i + dir * ahead + n) % n]);
+                Vector3 t = Car.transform.InverseTransformPoint(road.Points[road.Clamp(i + dir * ahead)]);
                 float v = Car.ForwardSpeed;
                 next.Move = new Vector2(Mathf.Clamp(Mathf.Atan2(t.x, t.z) * 2.4f, -1, 1), Mathf.Clamp((cruise - v) * .5f, -1, 1));
                 slide = Mathf.Max(slide, Mathf.Abs(Slide));
-                loose = Mathf.Max(loose, road.Looseness(Car.transform.position));
+                loose = Mathf.Max(loose, RoadPath.Instance.Looseness(Car.transform.position));
                 top = Mathf.Max(top, v);
                 slowest = Mathf.Max(slowest, Time.unscaledDeltaTime);
                 frames++;
@@ -909,11 +914,10 @@ namespace Yol
             Check(Loudness() < .001f, "silent before anyone drives");
             yield return GetIn(0, false);
             yield return new WaitForSeconds(1);
-            var (roadPlace, roadYaw) = RoadStart;
             if (role == "drivedirt") { yield return FieldTest(0); yield break; }
             if (role == "drivegrass") { yield return FieldTest(1); yield break; }
-            if (role == "drive2") { yield return CalmLap(roadPlace, roadYaw, 15); yield return CalmLap(roadPlace, roadYaw, 18); yield break; }
-            if (role == "drive3") { yield return CalmLap(roadPlace, roadYaw, 21); yield return LooksAndReverse(roadPlace, roadYaw); yield break; }
+            if (role == "drive2") { yield return CalmLap(15); yield return CalmLap(18); yield break; }
+            if (role == "drive3") { yield return CalmLap(21); yield return LooksAndReverse(RoadStart.at, RoadStart.yaw); yield break; }
 
             var ear = Camera.main.gameObject.AddComponent<Ear>();
             yield return new WaitForSeconds(2);
@@ -928,7 +932,7 @@ namespace Yol
             float driving = Loudness();
             ear.Save(Path.Combine(outDir, "drive.wav"));
             Check(driving > idle * 1.3f && driving < .5f, $"louder at speed ({driving:0.000})");
-            yield return CalmLap(roadPlace, roadYaw, 12);
+            yield return CalmLap(12);
         }
 
         /// Records what the player hears: 2 s idle, then full gas through the gears.
@@ -958,9 +962,9 @@ namespace Yol
             }
         }
 
-        IEnumerator CalmLap(Vector3 at, float yaw, float cruise)
+        IEnumerator CalmLap(float cruise)
         {
-            yield return Place(at, yaw, 6);
+            yield return OnRoad(6);
             yield return Lap(cruise, 20, (slide, loose) =>
             {
                 if (cruise <= 15) Check(slide < 14 && loose <= .6f /* a puddle */, $"calm on the road at {cruise * 3.6f:0} km/h");
@@ -1004,9 +1008,8 @@ namespace Yol
             GameSession.Instance.HostLan();
             yield return Until(() => Me, 5, "hosting");
             yield return new WaitForSeconds(1.2f);
-            var road = RoadPath.Instance;
-            int n = road.Points.Length;
-            Vector3 Along(int i) => (road.Points[(i + 1) % n] - road.Points[i % n]).normalized;
+            var road = Main;
+            Vector3 Along(int i) => (road.Points[i + 1] - road.Points[i]).normalized;
             Land.Instance.Hold(road.Points[road.Rough], 60);
             for (int i = road.Rough + 2; i < road.Rough + 5; i += 2)
                 yield return From("road_holes" + i, road.Points[i] + Vector3.up * 1.7f, road.Points[i] + Along(i) * 7);
@@ -1068,7 +1071,7 @@ namespace Yol
                 Vector3 dir = Along(at);
                 yield return Place(pool - dir * 14, Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg, 13);
                 float end = Time.time + 3;
-                while (Time.time < end && !(Car.Touches(0, out var a) && road.InPuddle(a)) && !(Car.Touches(1, out var b) && road.InPuddle(b))) yield return null;
+                while (Time.time < end && !(Car.Touches(0, out var a) && RoadPath.Instance.InPuddle(a)) && !(Car.Touches(1, out var b) && RoadPath.Instance.InPuddle(b))) yield return null;
                 Check(Time.time < end, "a wheel is in the puddle");
                 yield return new WaitForSeconds(.08f);
                 yield return Outside("road_splash", new Vector3(-4.4f, 1.9f, 6.5f), new Vector3(0, .6f, 1));
@@ -1328,7 +1331,8 @@ namespace Yol
                 yield return Grab(ItemKind.Apple, -Car.transform.forward * 1.1f);
                 yield return Select(ItemKind.Apple);
                 yield return Until(() => Car.Occupant(0) && !Car.IsDoorOpen(0), 25, "driver is in");
-                yield return Go(GameSession.SpawnPoint(1));                yield return GetIn(1, false);
+                yield return Go(Car.transform.TransformPoint(DoorSpot(1)));
+                yield return GetIn(1, false);
                 var apple = Me.Inventory.Held;
                 yield return Until(() => crash.Count > 0, 40, "felt a light hit here too");
                 float seen = Me.Feel.Trauma;
@@ -1353,7 +1357,7 @@ namespace Yol
             {
                 yield return Place(field, 0, 0);
                 int hits = crash.Count;
-                wall.position = Car.transform.position + Car.transform.forward * 7.6f;
+                wall.position = Car.transform.position + Car.transform.forward * 5.4f;
                 yield return new WaitForFixedUpdate();
                 CarBody.linearVelocity = Car.transform.forward * v;
                 yield return Until(() => crash.Count > hits, 6, $"hit the wall at {v * 3.6f:0} km/h");
@@ -1531,7 +1535,7 @@ namespace Yol
 
         IEnumerator FullOnRoad()
         {
-            var road = RoadPath.Instance;
+            var road = Main;
             Vector3 dir = (road.Points[road.Rough + 1] - road.Points[road.Rough]).normalized;
             foreach (float v in new[] { 15f, 18f })
             {
@@ -1545,9 +1549,9 @@ namespace Yol
             // the worst that can happen: full car, wrecked engine, up the steepest bit of every road
             Car.Damage.ServerHit(20, new Vector3(0, .9f, 3.4f));
             Car.Damage.ServerHit(20, new Vector3(0, .9f, 3.4f));
-            foreach (var way in road.Roads)
+            foreach (var way in Roads)
             {
-                var p = way.points;
+                var p = way.Points;
                 int steep = Enumerable.Range(0, p.Length - 1).OrderByDescending(i => Mathf.Abs(p[i + 1].y - p[i].y) / Vector3.Distance(p[i + 1], p[i])).First();
                 dir = (p[steep + 1] - p[steep]).normalized;
                 if (dir.y < 0) dir = -dir;
@@ -1696,6 +1700,7 @@ namespace Yol
             float half = Car.Controls.x;
             yield return Shot("k_drive");
             s.leftStick = new Vector2(1, 0);
+            CarBody.linearVelocity = Car.transform.forward * 9; // the field may go uphill
             s = s.WithButton(GamepadButton.South); // the truck only slides with its wheels locked
             Send();
             shake = 0;

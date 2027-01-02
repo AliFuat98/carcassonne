@@ -42,6 +42,26 @@ namespace Yol
 
         public static Vector3 SpawnPoint(int slot) => Instance.SpawnPoints[slot % Instance.SpawnPoints.Length].position;
 
+        /// A free place to stand near the truck, wherever it is by now.
+        public static Vector3 BesideTruck(int slot)
+        {
+            Instance.PlaceSpawns();
+            return SpawnPoint(slot);
+        }
+
+        /// The places where people appear go along with the truck.
+        public void PlaceSpawns()
+        {
+            var car = Cars[0];
+            Land.Instance.Hold(car.transform.position, 20);
+            var free = SaveGame.Around(car).ToList();
+            for (int i = 0; i < SpawnPoints.Length && free.Count > 0; i++)
+            {
+                Vector3 p = free[i % free.Count], to = car.transform.position - p;
+                SpawnPoints[i].SetPositionAndRotation(p + Vector3.up * .05f, Quaternion.Euler(0, Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg, 0));
+            }
+        }
+
         void Awake()
         {
             Instance = this;
@@ -56,6 +76,8 @@ namespace Yol
             nm.ConnectionApprovalCallback = Approve;
             nm.OnClientDisconnectCallback += OnDisconnect;
             Application.wantsToQuit += SaveFirst;
+            SaveGame.Forget();
+            SaveGame.Prepare(SaveGame.Read());
         }
 
         const float SaveSeconds = 30;
@@ -89,6 +111,8 @@ namespace Yol
             }
             int slot = Enumerable.Range(0, MaxPlayers).First(i => !slots.ContainsValue(i));
             slots[request.ClientNetworkId] = slot;
+            // Whoever joins later finds the others where they are now.
+            if ((Cars[0].transform.position - SpawnPoints[slot].position).sqrMagnitude > 64) PlaceSpawns();
             var p = SpawnPoints[slot];
             response.Position = p.position;
             response.Rotation = p.rotation;

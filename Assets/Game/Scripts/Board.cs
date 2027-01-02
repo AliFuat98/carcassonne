@@ -22,13 +22,14 @@ namespace Yol
         static Material letters;
         /// For everything else in the game that is written on.
         public static Material Ink => letters;
+        public static Material InkFor(Material letters, Font font) => Board.letters ? Board.letters : Board.letters = new Material(letters) { mainTexture = font.material.mainTexture };
         Renderer[] texts;
         float next;
 
         void Awake()
         {
             // The picture of the letters is made while playing, so the material can only get it here.
-            if (!letters) letters = new Material(Letters) { mainTexture = Font.material.mainTexture };
+            InkFor(Letters, Font);
             texts = new Renderer[4 + Slips.Length];
             for (int i = 0; i < texts.Length; i++)
             {
@@ -43,13 +44,13 @@ namespace Yol
             if (Time.time < next) return;
             next = Time.time + Interval;
             var cam = Camera.main;
-            bool on = cam && Trade.Instance && Trade.Instance.IsSpawned && (cam.transform.position - transform.position).sqrMagnitude < Readable * Readable;
+            bool on = cam && Place >= 0 && Trade.Instance && Trade.Instance.IsSpawned && (cam.transform.position - transform.position).sqrMagnitude < Readable * Readable;
             foreach (var t in texts)
                 if (t.enabled != on) t.enabled = on;
             var freight = Freight.Instance;
             for (int i = 0; i < Papers.Length; i++)
             {
-                var job = freight && freight.IsSpawned ? freight.At(Place * Freight.PerPlace + i) : default;
+                var job = Place >= 0 && freight && freight.IsSpawned ? freight.At(Place * Freight.PerPlace + i) : default;
                 if (Papers[i].activeSelf != (job.Id != 0)) Papers[i].SetActive(job.Id != 0);
                 if (on) Set(Slips[i], Notice(job));
             }
@@ -59,7 +60,7 @@ namespace Yol
         static string Notice(Job job)
         {
             if (job.Id == 0) return "";
-            string goods = $"{job.Count} {ItemInfo.Of(job.Kind).Short}\n{Trade.Places[job.To].To}\n";
+            string goods = $"{job.Count} {ItemInfo.Of(job.Kind).Short}\n{Places.All[job.To].To}\n";
             return goods + (job.Taken ? $"ALINDI {job.Arrived}/{job.Count}" : $"{job.Count * job.Fee} lira");
         }
 
@@ -79,7 +80,7 @@ namespace Yol
                 buy.Append(here ? Moved(q.Price.ToString()) : "-").Append('\n');
                 sell.Append(here ? trade.SellPrice(Place, kind).ToString() : Moved(q.Price.ToString())).Append('\n');
                 var (place, price) = trade.Best(Place, kind, sure);
-                heard.Append($"{Trade.Places[place].Name} {(sure ? "" : "~")}{price}\n");
+                heard.Append(place == Place ? "-\n" : $"{Places.All[place].Short} {(sure ? "" : "~")}{price}\n");
             }
             if (trade.Debt > 0) goods.Append($"<color=#{down}>Veresiye borcu: {trade.Debt} lira</color>");
             Set(Goods, goods.ToString());
